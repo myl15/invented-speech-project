@@ -1,0 +1,39 @@
+seed: 0
+
+game:
+  # Every combination of these values is one object (4 x 4 x 3 = 48 objects).
+  attributes:
+    shape: [circle, square, triangle, star]
+    color: [red, green, blue, yellow]
+    size: [small, medium, large]
+  n_candidates: 4          # target + 3 distinct distractors
+  holdout_fraction: 0.0    # see split.yaml
+
+channel:
+  msg_len: 3               # 9^3 = 729 possible messages
+  tokens: null             # null = all 9 synthesizer tokens (a e i o u s sh h _)
+  fs: 16000
+  seg_dur: 0.12            # seconds per token
+  n_variants: 8            # renderings per message, each with its own jitter and noise
+  jitter: 0.05             # log-normal std on formants / f0 (0 = identical every time)
+  snr_db: 20               # additive white noise each time a message is heard (null = off)
+  cache_dir: runs/cache
+  workers: null            # null = all CPU cores (only used the first time the bank is built)
+
+model:
+  speaker: {hidden_dim: 128, embed_dim: 32}
+  listener: {hidden_dim: 128, embed_dim: 64, n_mels: 40}
+
+train:
+  steps: 5000
+  batch_size: 128
+  lr_speaker: 1.0e-3
+  lr_listener: 1.0e-3
+  reward: accuracy         # accuracy | logprob
+  entropy_coef: 0.01
+  baseline_decay: 0.99
+  grad_clip: 1.0
+  log_every: 100
+  eval_every: 500
+  eval_batches: 10
+  out_dir: runs/default

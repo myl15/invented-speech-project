@@ -1,0 +1,9 @@
+# Same as default.yaml, but 20% of the object combinations are never seen in training.
+# eval_test_acc then measures whether the emergent signals generalise to new combinations.
+extends: default.yaml
+
+game:
+  holdout_fraction: 0.2
+
+train:
+  out_dir: runs/split

@@ -1,0 +1,11 @@
+# split.yaml with "hard" distractors: a minimal pair of the target (differs in exactly one
+# attribute) is 10x likelier to be picked than any other object. With 48 objects each target
+# has 8 minimal pairs, so roughly two thirds of distractors are minimal pairs and every
+# attribute has to be encoded to win.
+extends: split.yaml
+
+game:
+  neighbor_weight: 10.0
+
+train:
+  out_dir: runs/hard

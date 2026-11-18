@@ -1,0 +1,13 @@
+# split.yaml with a smaller sound inventory: 4 tokens x 3 positions = 64 possible messages
+# for 48 objects (instead of 729). A lookup table with one arbitrary message per object no
+# longer fits comfortably, while "one position per attribute" fits exactly (4 shapes,
+# 4 colours, 3 sizes). [i, u, s, h] is the 4-token subset whose closest pair is the most
+# distinct (17.1 dB apart in FormantSynthesizer.token_distance_matrix; [a, i, u, s] would
+# be 11.5 dB), so the bottleneck limits the number of messages, not their audibility.
+extends: split.yaml
+
+channel:
+  tokens: [i, u, s, h]
+
+train:
+  out_dir: runs/bottleneck

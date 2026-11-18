@@ -1,4 +1,4 @@
-seed: 0
+seeds: [0, 1, 2, 3, 4]
 
 game:
   # Every combination of these values is one object (4 x 4 x 3 = 48 objects).
@@ -8,6 +8,7 @@ game:
     size: [small, medium, large]
   n_candidates: 4          # target + 3 distinct distractors
   holdout_fraction: 0.0    # see split.yaml
+  neighbor_weight: 1.0     # >1 favours distractors differing from the target in one attribute
 
 channel:
   msg_len: 3               # 9^3 = 729 possible messages
@@ -17,6 +18,7 @@ channel:
   n_variants: 8            # renderings per message, each with its own jitter and noise
   jitter: 0.05             # log-normal std on formants / f0 (0 = identical every time)
   snr_db: 20               # additive white noise each time a message is heard (null = off)
+  seed: 0                  # fixed across run seeds: every run hears the same audio bank
   cache_dir: runs/cache
   workers: null            # null = all CPU cores (only used the first time the bank is built)
 
@@ -34,6 +36,9 @@ train:
   baseline_decay: 0.99
   grad_clip: 1.0
   log_every: 100
+  checkpoint_every: 500
+  listener_reset_every: 0  # >0: replace the listener with a fresh one every N steps (resets.yaml)
+  lexicon_every: 50       # log every object's message (lexicon.jsonl) for notebooks/
   eval_every: 500
   eval_batches: 10
   out_dir: runs/default

@@ -1,0 +1,9 @@
+# split.yaml with a 5x larger entropy bonus (0.01 -> 0.05). In the split runs the speaker's
+# per-token entropy fell to ~0.1 by step 2000, after which REINFORCE can barely change the
+# language. If keeping the speaker exploring raises held-out accuracy, early lock-in was
+# limiting generalisation; if entropy stays up but held-out accuracy does not move, it was not.
+extends: split.yaml
+
+train:
+  entropy_coef: 0.05
+  out_dir: runs/explore

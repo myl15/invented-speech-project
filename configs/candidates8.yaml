@@ -1,0 +1,9 @@
+# split.yaml with 8 candidates instead of 4: more distractors make it likelier that one
+# shares the target's colour and size, so ignoring an attribute costs more.
+extends: split.yaml
+
+game:
+  n_candidates: 8
+
+train:
+  out_dir: runs/candidates8

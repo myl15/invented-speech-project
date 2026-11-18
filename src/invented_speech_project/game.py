@@ -33,9 +33,14 @@ class Batch(NamedTuple):
 
 class Game:
     def __init__(self, attributes: dict[str, list[str]] | None = None, n_candidates: int = 4,
-                 holdout_fraction: float = 0.0, seed: int = 0):
+                 holdout_fraction: float = 0.0, neighbor_weight: float = 1.0, seed: int = 0):
+        """neighbor_weight: 1 = uniformly random distractors. Larger values make each scene a
+        cluster of similar objects: a minimal pair (differs in exactly one attribute) of the
+        cluster's centre is that many times likelier to be included than any other object,
+        which forces the speaker to encode every attribute. See sample_batch."""
         self.attributes = dict(attributes or DEFAULT_ATTRIBUTES)
         self.n_candidates = n_candidates
+        self.neighbor_weight = float(neighbor_weight)
         self.objects = [GameObject(v) for v in itertools.product(*self.attributes.values())]
         if n_candidates > len(self.objects):
             raise ValueError(f"{n_candidates} candidates but only {len(self.objects)} objects")
@@ -48,6 +53,8 @@ class Game:
         for i, obj in enumerate(self.objects):
             for off, vals, v in zip(offsets, self.attributes.values(), obj.values):
                 self.features[i, off + vals.index(v)] = 1.0
+        # (n_objects, n_objects): number of attributes on which two objects differ.
+        self.hamming = len(sizes) - (self.features @ self.features.T).astype(np.int64)
 
         self.train_ids, self.test_ids = self._split(holdout_fraction, np.random.default_rng(seed))
 
@@ -75,12 +82,21 @@ class Game:
                      rng: np.random.Generator | None = None) -> Batch:
         """Targets come from `split`. Distractors are distinct from the target and from each
         other; on "train" they are training objects only, on "test" any object (so the
-        held-out target is the only novel thing in the scene)."""
+        held-out target is the only novel thing in the scene).
+
+        With neighbor_weight != 1 the scene is a cluster of similar objects: a random centre
+        plus K-1 others drawn with its minimal pairs favoured by neighbor_weight, and the
+        target is then picked uniformly from the cluster (among members of `split`). Building
+        the cluster around the target instead would make the target the candidate most
+        similar to all the others, which a listener could find without hearing the message.
+        """
         rng = rng or np.random.default_rng()
         target_pool = self.train_ids if split == "train" else self.test_ids
         if len(target_pool) == 0:
             raise ValueError(f"split {split!r} has no objects")
         distractor_pool = self.train_ids if split == "train" else np.arange(len(self.objects))
+        if self.neighbor_weight != 1.0:
+            return self._sample_clusters(batch_size, target_pool, distractor_pool, rng)
 
         targets = rng.choice(target_pool, size=batch_size)
         # Distinct distractors per row: random keys, the target's key forced to +inf,
@@ -88,7 +104,31 @@ class Game:
         keys = rng.random((batch_size, len(distractor_pool)))
         keys[distractor_pool[None, :] == targets[:, None]] = np.inf
         distractors = distractor_pool[np.argsort(keys, axis=1)[:, :self.n_candidates - 1]]
+        return self._shuffle(targets, distractors, rng)
 
+    def _sample_clusters(self, batch_size, target_pool, pool, rng) -> Batch:
+        K = self.n_candidates
+        cands = np.empty((batch_size, K), dtype=np.int64)
+        todo = np.arange(batch_size)
+        while len(todo):          # redraw clusters that contain no object of the split
+            centres = rng.choice(pool, size=len(todo))
+            # Weighted sampling without replacement (Efraimidis-Spirakis):
+            # key = -log(1-u)/w, keep the smallest; the centre itself is excluded.
+            keys = -np.log1p(-rng.random((len(todo), len(pool))))
+            is_pair = self.hamming[centres[:, None], pool[None, :]] == 1
+            keys /= np.where(is_pair, self.neighbor_weight, 1.0)
+            keys[pool[None, :] == centres[:, None]] = np.inf
+            cands[todo] = np.concatenate(
+                [centres[:, None], pool[np.argsort(keys, axis=1)[:, :K - 1]]], axis=1)
+            todo = todo[~np.isin(cands[todo], target_pool).any(axis=1)]
+        # Target: uniformly among the cluster's members that belong to the split.
+        pick = np.where(np.isin(cands, target_pool), rng.random(cands.shape), -1.0).argmax(1)
+        targets = cands[np.arange(batch_size), pick]
+        distractors = cands[np.arange(K)[None, :] != pick[:, None]].reshape(batch_size, K - 1)
+        return self._shuffle(targets, distractors, rng)
+
+    @staticmethod
+    def _shuffle(targets, distractors, rng) -> Batch:
         candidates = np.concatenate([targets[:, None], distractors], axis=1)
         order = np.argsort(rng.random(candidates.shape), axis=1)     # shuffle each row
         candidates = np.take_along_axis(candidates, order, axis=1)

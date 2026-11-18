@@ -1,0 +1,9 @@
+# split.yaml, but the listener is replaced by a freshly initialised one every 1000 steps.
+# Each new listener must learn the speaker's language from scratch, so languages that are
+# easy to learn (typically compositional ones) are favoured ("ease of teaching",
+# Li & Bowling 2019). The last listener is trained for the final 1000 steps only.
+extends: split.yaml
+
+train:
+  listener_reset_every: 1000
+  out_dir: runs/resets

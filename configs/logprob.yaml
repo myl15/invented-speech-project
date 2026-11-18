@@ -1,0 +1,9 @@
+# split.yaml with a dense reward: the listener's log-probability of the target instead of
+# 1/0 for a correct/incorrect pick. Every message then gets credit in proportion to how much
+# it helped, even when the listener's pick was wrong, which lowers the variance of the
+# REINFORCE gradient.
+extends: split.yaml
+
+train:
+  reward: logprob
+  out_dir: runs/logprob

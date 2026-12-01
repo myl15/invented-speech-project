@@ -18,8 +18,9 @@ with the arrow keys as with ordinary slides.
 
 ## 1. One-time setup
 
-Manim draws text with Cairo and Pango. On Python 3.14 their Python bindings have no
-prebuilt wheels, so they are compiled during the install, which needs the system headers:
+Manim draws text with Cairo and Pango. On Linux with Python 3.14 their Python bindings have
+no prebuilt wheels, so they are compiled during the install, which needs the system headers
+(on Windows, see [below](#on-windows)):
 
 ```bash
 sudo apt install build-essential python3-dev pkg-config libcairo2-dev libpango1.0-dev
@@ -39,6 +40,19 @@ or make the group default by adding `default-groups = ["dev", "slides"]` under `
 in `pyproject.toml`. To check the install:
 `uv run manim --version && uv run manim-slides --version`.
 `manim-slides present` needs Qt, which the project already has through PyQt6.
+
+### On Windows
+
+`pyproject.toml` lists Windows (x86_64) as a supported `uv` environment, so the steps above
+work with these differences:
+
+- **No system headers.** `pycairo` and `manimpango` have prebuilt Windows wheels for
+  Python 3.14, so skip the first `apt` line; `uv sync --group slides` is enough.
+- **LaTeX (optional, `Objective` slide only):** install MiKTeX or TeX Live for Windows
+  instead of the `texlive-*` packages, and check that `latex` and `dvisvgm` are on `PATH`.
+- **Fonts:** if `FONT = "sans-serif"` in `slides.py` renders oddly, set an installed font
+  such as `"Segoe UI"` or `"Arial"`.
+- ffmpeg comes from `imageio-ffmpeg` on every platform; nothing to install.
 
 ## 2. Workflow
 
@@ -65,6 +79,20 @@ uv run python presentation/add_audio.py TheGame HearTheDifference
 ```
 
 While presenting: → / Space next, ← previous, F full screen, Q quit.
+
+**Windows (PowerShell).** Two commands differ; everything else above runs as written.
+
+```powershell
+# (a) PowerShell does not expand runs/split_seed* for Python, so expand the folders first
+#     (or run the bash line above from Git Bash)
+uv run python notebooks/export_language.py (Get-ChildItem -Directory runs/split_seed*, runs/iterated_extended_seed*, runs/ceiling_seed*).FullName
+
+# (c) present: use the PowerShell launcher (all scenes, or pass scene names)
+presentation/present.ps1
+```
+
+If PowerShell refuses to run the script (execution policy), use
+`powershell -ExecutionPolicy Bypass -File presentation/present.ps1`.
 
 Backup formats, in case you can't run Python on the classroom computer:
 
@@ -127,13 +155,14 @@ To show a finished figure (e.g. from `runs/analysis/`), use
   current Pillow rejects, whenever an image (the spectrogram) is on screen. `slides.py`
   patches that one call at import time instead of downgrading Pillow for the whole project.
   Remove the shim when you upgrade Manim.
-- **`present` crashes on recent GNOME** with `GLib-GIO-ERROR ... does not contain a key
+- **`present` crashes on recent GNOME** (Linux only) with `GLib-GIO-ERROR ... does not contain a key
   named 'antialiasing'`. Qt's GNOME theme integration reads a setting that newer GNOME
   removed. Run with `QT_QPA_PLATFORMTHEME=generic` (or `export` it in `~/.bashrc`);
   `QT_QPA_PLATFORM=xcb` also works.
 - **Don't redirect render output to a file.** `manim-slides render ... > log.txt` exits
   immediately (code 120) without rendering. Output to the terminal or through a pipe
-  (`| tee log.txt`) works.
+  (`| tee log.txt`) works. Seen on Linux; untested on Windows, where the equivalent is
+  `| Tee-Object log.txt`.
 - **Grid sizes** for the lexicon slides are `GROW_SCALE` and `HANDOVER_SCALE` in
   `slides.py`.
 - **Sound:** manim-slides cuts each scene into silent per-slide clips, even though Manim

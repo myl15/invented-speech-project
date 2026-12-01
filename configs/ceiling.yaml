@@ -1,0 +1,11 @@
+# Ceiling control, not an emergence condition: the speaker does not invent a language. It is
+# trained only to imitate a hand-designed, perfectly compositional one (position 1 = shape,
+# 2 = colour, 3 = size; value 0/1/2/3 of each = i/u/s/h) on the training objects, and the
+# listener learns it as usual. Held-out accuracy then shows how well this speaker and
+# listener can generalise when handed a perfect code: the room left for any emergent language.
+extends: split.yaml
+
+train:
+  speaker_objective: imitate
+  expert_tokens: [i, u, s, h]
+  out_dir: runs/ceiling

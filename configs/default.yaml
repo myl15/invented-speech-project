@@ -38,6 +38,25 @@ train:
   log_every: 100
   checkpoint_every: 500
   listener_reset_every: 0  # >0: replace the listener with a fresh one every N steps (resets.yaml)
+  # Blind-spot listeners (generalize.yaml): extra listeners that never see a random part of
+  # the training objects; the speaker is rewarded when they still pick those objects out.
+  blind_listeners: 0       # 0 = off
+  blind_fraction: 0.2      # share of training objects in each listener's blind spot
+  blind_weight: 0.5        # weight of that reward relative to the main game's
+  blind_redraw_every: 1000 # new listeners and new blind spots every N steps (0 = never)
+  blind_batch_size: 64     # games per blind-spot listener per step (familiar and novel each)
+  # Ceiling control (ceiling.yaml): "imitate" trains the speaker only to reproduce a
+  # hand-designed compositional language (position 1 = 1st attribute, ...) on training objects.
+  speaker_objective: reinforce        # reinforce | imitate
+  expert_tokens: [i, u, s, h]         # token for value 0, 1, 2, 3 of every attribute
+  # Iterated learning (iterated.yaml): every N steps a new speaker (and listener) replaces
+  # the old one; the new speaker first imitates the old speaker on a random subset of the
+  # training objects. Logged per generation in generations.jsonl.
+  generation_every: 0                 # 0 = off
+  imitation_fraction: 0.6             # share of training objects the new speaker is taught
+  imitation_steps: 300                # supervised steps of imitation per generation
+  imitation_batch_size: 64
+  iterated_reset_listener: true       # also start a new listener each generation
   lexicon_every: 50       # log every object's message (lexicon.jsonl) for notebooks/
   eval_every: 500
   eval_batches: 10

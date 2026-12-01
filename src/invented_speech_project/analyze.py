@@ -59,6 +59,14 @@ BLUES = LinearSegmentedColormap.from_list(
     "blues", ["#f0efec", "#9ec5f4", "#5598e7", "#256abf", "#0d366b"])
 SNRS = [None, 30, 20, 10, 5, 0, -5, -10]
 
+
+def run_style(k: int) -> dict:
+    """Line style for the k-th run. The 8 colours repeat beyond 8 runs; each further cycle
+    switches to a dashed line and a different marker, so runs stay distinguishable."""
+    cycle = k // len(SERIES)
+    return {"color": SERIES[k % len(SERIES)], "ls": ["-", "--", ":"][cycle % 3],
+            "marker": ["o", "s", "^"][cycle % 3]}
+
 plt.rcParams.update({
     "figure.facecolor": SURFACE, "axes.facecolor": SURFACE, "savefig.facecolor": SURFACE,
     "axes.edgecolor": INK2, "axes.labelcolor": INK, "text.color": INK,
@@ -348,8 +356,9 @@ def _plot_training_curves(run_dirs, out):
             pts = [(r["step"], r[key]) for r in recs if key in r and not np.isnan(r[key])]
             if pts:
                 xs, ys = zip(*pts)
-                ax.plot(xs, ys, color=SERIES[k], label=name,
-                        marker="o" if key != "acc" else None, markersize=4)
+                st = run_style(k)
+                ax.plot(xs, ys, color=st["color"], ls=st["ls"], label=name,
+                        marker=st["marker"] if key != "acc" else None, markersize=4)
         chance = 1 / runs[0][2]
         ax.axhline(chance, color=INK2, lw=1, ls=":")
         ax.annotate("chance", (0, chance), xycoords=("axes fraction", "data"), xytext=(4, 4),
@@ -357,7 +366,7 @@ def _plot_training_curves(run_dirs, out):
         ax.set_ylim(0, 1)
         _label(fig, ax, title, "step")
     axes[0, 0].set_ylabel("accuracy")
-    axes[0, -1].legend(loc="lower right", fontsize=8)
+    axes[0, -1].legend(loc="lower right", fontsize=8, ncols=2 if len(runs) > 8 else 1)
     fig.suptitle("Accuracy over training (evaluation uses each run's own game and greedy "
                  "messages)", x=0.01, ha="left", color=INK)
     fig.savefig(out, dpi=130); plt.close(fig)
@@ -398,20 +407,24 @@ def _plot_disentanglement(results, out):
 
 def _plot_position_mi(results, out):
     n = len(results)
-    fig, axes = plt.subplots(1, n, figsize=(2.6 * n + 1.2, 3.4), squeeze=False,
-                             layout="constrained")
-    for k, (ax, r) in enumerate(zip(axes[0], results)):
+    ncols = min(n, 5)
+    nrows = -(-n // ncols)
+    fig, axes = plt.subplots(nrows, ncols, figsize=(2.6 * ncols + 1.2, 3.0 * nrows + 0.4),
+                             squeeze=False, layout="constrained")
+    for ax in axes.flat[n:]:
+        ax.set_visible(False)
+    for k, (ax, r) in enumerate(zip(axes.flat, results)):
         M = np.array(r["position_mi"])
         im = ax.imshow(M, cmap=BLUES, vmin=0, vmax=1, aspect="auto")
         ax.grid(False)
         ax.set_xticks(range(M.shape[1]), r["attributes"])
         ax.set_yticks(range(M.shape[0]),
-                      [f"pos {j + 1}" for j in range(M.shape[0])] if k == 0 else [])
+                      [f"pos {j + 1}" for j in range(M.shape[0])] if k % ncols == 0 else [])
         for (j, a), v in np.ndenumerate(M):
             ax.text(a, j, f"{v:.2f}", ha="center", va="center", fontsize=8,
                     color=SURFACE if v > 0.55 else INK)
         ax.set_title(r["run"], fontsize=10, color=INK)
-    fig.colorbar(im, ax=axes[0].tolist(), shrink=0.8, label="I(position; attribute) / H(attribute)")
+    fig.colorbar(im, ax=axes.ravel().tolist(), shrink=0.8, label="I(position; attribute) / H(attribute)")
     fig.suptitle("Which token position carries which attribute", x=0.01, ha="left", color=INK)
     fig.savefig(out, dpi=130); plt.close(fig)
 
@@ -439,7 +452,9 @@ def _plot_robustness(results, out):
     xpos = {s: i for i, s in enumerate([None] + finite)}
     for k, r in enumerate(results):
         xs = [xpos[s] for s, _ in r["snr_curve"]]
-        ax.plot(xs, [a for _, a in r["snr_curve"]], marker="o", color=SERIES[k], label=r["run"])
+        st = run_style(k)
+        ax.plot(xs, [a for _, a in r["snr_curve"]], marker=st["marker"], color=st["color"],
+                ls=st["ls"], label=r["run"])
     ax.set_xticks(list(xpos.values()), ["clean"] + [f"{s}" for s in finite])
     train_snr = results[0]["train_snr_db"]
     if train_snr in xpos:
@@ -450,7 +465,7 @@ def _plot_robustness(results, out):
     ax.set_ylim(0, 1)
     _label(fig, ax, "Accuracy as channel noise increases (evaluation only)", "SNR (dB)",
            "accuracy")
-    ax.legend(loc="lower left")
+    ax.legend(loc="lower left", fontsize=8, ncols=2 if len(results) > 8 else 1)
     fig.tight_layout(); fig.savefig(out, dpi=130); plt.close(fig)
 
 
@@ -461,8 +476,9 @@ def _plot_dynamics(results, out):
     for ax, (key, lab) in zip(axes, keys):
         for k, r in enumerate(results):
             d = r["dynamics"]
-            ax.plot([x["step"] for x in d], [x[key] for x in d], marker="o", color=SERIES[k],
-                    label=r["run"])
+            st = run_style(k)
+            ax.plot([x["step"] for x in d], [x[key] for x in d], marker=st["marker"],
+                    color=st["color"], ls=st["ls"], label=r["run"])
         _label(fig, ax, lab, "step")
     axes[-1].legend(loc="best", fontsize=8)
     fig.suptitle("Over training (intermediate checkpoints)", x=0.01, ha="left", color=INK)
@@ -473,8 +489,9 @@ def _plot_generalisation(results, out):
     fig, axes = plt.subplots(1, 2, figsize=(9, 3.8), sharey=True)
     for ax, key in zip(axes, ["topsim_symbolic", "posdis"]):
         for k, r in enumerate(results):
-            ax.scatter(r[key], r["test_acc"], s=70, color=SERIES[k], edgecolor=SURFACE,
-                       linewidth=2, label=r["run"], zorder=3)
+            st = run_style(k)
+            ax.scatter(r[key], r["test_acc"], s=70, color=st["color"], marker=st["marker"],
+                       edgecolor=SURFACE, linewidth=2, label=r["run"], zorder=3)
         _label(fig, ax, f"held-out accuracy vs {key}", key)
     axes[0].set_ylabel("held-out accuracy")
     axes[1].legend(loc="best", fontsize=8)
@@ -493,11 +510,11 @@ def main():
     p.add_argument("--eval-batches", type=int, default=5)
     p.add_argument("--wav", action="store_true", help="also write each object's message as .wav")
     args = p.parse_args()
-    run_dirs = sorted(d for d in args.runs if (d / "checkpoint.pt").exists())
+    run_dirs = sorted((d for d in args.runs if (d / "checkpoint.pt").exists()),
+                      key=lambda d: [int(t) if t.isdigit() else t
+                                     for t in re.split(r"(\d+)", str(d))])
     if not run_dirs:
         p.error("no run directory contains checkpoint.pt")
-    if len(run_dirs) > len(SERIES):
-        p.error(f"at most {len(SERIES)} runs per analysis (one colour each)")
     args.out.mkdir(parents=True, exist_ok=True)
 
     inventories = {str(torch.load(rd / "checkpoint.pt", weights_only=False)["config"]["channel"]

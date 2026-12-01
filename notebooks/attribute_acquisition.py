@@ -86,10 +86,10 @@ def main():
     plt.close(fig)
 
     print(f"\nfirst step with share >= {args.threshold}:")
-    print(f"{'run':<22}" + "".join(f"{a:>10}" for a in attrs))
+    print(f"{'run':<26}" + "".join(f"{a:>10}" for a in attrs))
     for name, steps, cv in curves:
         cells = [first_crossing(steps, cv[a], args.threshold) for a in attrs]
-        print(f"{name:<22}" + "".join(f"{'never' if c is None else c:>10}" for c in cells))
+        print(f"{name:<26}" + "".join(f"{'never' if c is None else c:>10}" for c in cells))
 
 
 if __name__ == "__main__":

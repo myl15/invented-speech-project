@@ -112,10 +112,10 @@ def main():
     txt = args.out.with_suffix(".txt")
     txt.write_text("\n".join(report) + "\n")
     print(f"wrote {txt}")
-    print(f"\n{'run':<22}{'mode':<15}" + "".join(f"{'pos ' + str(j + 1):>8}" for j in range(L))
+    print(f"\n{'run':<26}{'mode':<15}" + "".join(f"{'pos ' + str(j + 1):>8}" for j in range(L))
           + f"{'whole':>8}{'baseline':>10}")
     for name, mode, pos, whole, npos, nwhole in rows:
-        print(f"{name:<22}{mode:<15}" + "".join(f"{v:>8.2f}" for v in pos)
+        print(f"{name:<26}{mode:<15}" + "".join(f"{v:>8.2f}" for v in pos)
               + f"{whole:>8.2f}{nwhole:>10.2f}")
 
 

@@ -1,3 +1,6 @@
 runs/
 __pycache__/
 *.pyc
+# Manim / manim-slides render output (regenerate with presentation/README.md)
+media/
+slides/

@@ -65,18 +65,24 @@ class Game:
         """Hold out a random set of combinations, making sure every attribute value still
         appears in training (otherwise a held-out object could contain a value the agents
         have never had to name)."""
-        n = len(self.objects)
-        n_test = int(round(fraction * n))
-        if n_test == 0:
-            return np.arange(n), np.arange(0)
-        if n - n_test < self.n_candidates:
-            raise ValueError("holdout leaves fewer training objects than candidates")
+        return self.hold_out(np.arange(len(self.objects)), fraction, rng)
+
+    def hold_out(self, pool: np.ndarray, fraction: float, rng: np.random.Generator):
+        """Split `pool` into (kept, held_out) with round(fraction * len(pool)) held out, such
+        that every attribute value still appears among the kept objects. Used for the
+        train/test split and for the blind spots of blind-spot listeners."""
+        pool = np.asarray(pool)
+        n_out = int(round(fraction * len(pool)))
+        if n_out == 0:
+            return np.sort(pool), np.arange(0)
+        if len(pool) - n_out < self.n_candidates:
+            raise ValueError("holding out that many leaves fewer objects than candidates")
         for _ in range(1000):
-            perm = rng.permutation(n)
-            train, test = np.sort(perm[n_test:]), np.sort(perm[:n_test])
-            if self.features[train].sum(axis=0).all():     # every one-hot column covered
-                return train, test
-        raise ValueError("could not find a split that keeps every attribute value in training")
+            perm = rng.permutation(pool)
+            kept, out = np.sort(perm[n_out:]), np.sort(perm[:n_out])
+            if self.features[kept].sum(axis=0).all():      # every one-hot column covered
+                return kept, out
+        raise ValueError("could not hold objects out while keeping every attribute value")
 
     def sample_batch(self, batch_size: int, split: str = "train",
                      rng: np.random.Generator | None = None) -> Batch:
@@ -90,11 +96,18 @@ class Game:
         the cluster around the target instead would make the target the candidate most
         similar to all the others, which a listener could find without hearing the message.
         """
-        rng = rng or np.random.default_rng()
         target_pool = self.train_ids if split == "train" else self.test_ids
         if len(target_pool) == 0:
             raise ValueError(f"split {split!r} has no objects")
         distractor_pool = self.train_ids if split == "train" else np.arange(len(self.objects))
+        return self.sample(batch_size, target_pool, distractor_pool, rng)
+
+    def sample(self, batch_size: int, target_pool: np.ndarray, distractor_pool: np.ndarray,
+               rng: np.random.Generator | None = None) -> Batch:
+        """Games with targets from `target_pool` and the other candidates from
+        `distractor_pool` (the target itself is never also a distractor)."""
+        rng = rng or np.random.default_rng()
+        target_pool, distractor_pool = np.asarray(target_pool), np.asarray(distractor_pool)
         if self.neighbor_weight != 1.0:
             return self._sample_clusters(batch_size, target_pool, distractor_pool, rng)
 

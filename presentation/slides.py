@@ -1,0 +1,483 @@
+"""Talk slides as Manim animations, presented with manim-slides.
+
+See presentation/README.md for setup. From the project root:
+
+    python presentation/prepare_assets.py
+    manim-slides render -ql presentation/slides.py Title TheGame LanguageGrows IteratedLearning HearTheDifference Results Takeaways
+    manim-slides present Title TheGame LanguageGrows IteratedLearning HearTheDifference Results Takeaways
+
+Each class is one section of the talk; self.next_slide() marks where a key press advances.
+The scenes read only presentation/assets/ (made by prepare_assets.py), so they re-render
+with new runs after re-running that script.
+"""
+from __future__ import annotations
+
+import json
+import shutil
+import wave
+from pathlib import Path
+
+import numpy as np
+from manim import (BOLD, DOWN, LEFT, ORIGIN, RIGHT, UL, UP, Arrow, Circle,
+                   Create, DashedLine, FadeIn, FadeOut, ImageMobject, Indicate, LaggedStart,
+                   Line, MathTex, Rectangle, RoundedRectangle, Square, Star,
+                   SurroundingRectangle, Text, Transform, Triangle, VGroup, Write, config)
+from manim_slides import Slide
+from PIL import Image
+
+ASSETS = Path(__file__).resolve().parent / "assets"
+
+# Compatibility shim: Manim 0.21 builds its image canvas with
+# Image.fromarray(np.zeros((h, w)), mode="RGBA"), which current Pillow rejects. Fall back to
+# an equivalent call when that happens; everything else goes through unchanged.
+_fromarray = Image.fromarray
+
+
+def _fromarray_compat(obj, mode=None):
+    try:
+        return _fromarray(obj, mode) if mode else _fromarray(obj)
+    except ValueError:
+        arr = np.asarray(obj)
+        if mode == "RGBA" and arr.ndim == 2:
+            return Image.new("RGBA", (arr.shape[1], arr.shape[0]))
+        return _fromarray(arr.astype(np.uint8)).convert(mode)
+
+
+Image.fromarray = _fromarray_compat
+
+# ---------------------------------------------------------------------------- style
+# Same palette as the figures (src/invented_speech_project/analyze.py).
+SERIES = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#6250d6", "#e34948"]
+INK, INK2, GRID, SURFACE = "#0b0b0b", "#52514e", "#e4e3df", "#fcfcfb"
+SILENCE = "#b9b8b2"
+GOOD, BAD = "#1baf7a", "#e34948"
+OBJECT_COLORS = {"red": "#e34948", "green": "#008300", "blue": "#2a78d6", "yellow": "#eda100"}
+config.background_color = SURFACE
+
+FONT = "sans-serif"          # change to a font you have, e.g. "Inter" or "Helvetica"
+TITLE = "Invented Speech"
+SUBTITLE = "Emergent acoustic communication between agents"
+AUTHOR = "Myles Barney · CS401R Fall 2026"
+
+
+def T(text: str, size: float = 28, color: str = INK, **kw) -> Text:
+    return Text(text, font=FONT, font_size=size, color=color, **kw)
+
+
+def heading(text: str) -> Text:
+    return T(text, 38, weight=BOLD).to_corner(UL, buff=0.5)
+
+
+# ---------------------------------------------------------------------------- data
+def load(name: str) -> dict:
+    return json.loads((ASSETS / name).read_text())
+
+
+def language(cond: str) -> dict:
+    return load(f"languages/{cond}.json")
+
+
+def snapshot_at(lang: dict, step: int) -> dict:
+    snaps = lang["snapshots"]
+    k = int(np.searchsorted([s["step"] for s in snaps], step, side="right")) - 1
+    return snaps[max(k, 0)]
+
+
+def obj_index(lang: dict, name: str) -> int:
+    return lang["objects"].index(name)
+
+
+def wav_seconds(path: Path) -> float:
+    with wave.open(str(path)) as w:
+        return w.getnframes() / w.getframerate()
+
+
+def token_color_map(tokens: list[str]) -> dict:
+    out, k = {}, 0
+    for t in tokens:
+        if t == "_":
+            out[t] = SILENCE
+        else:
+            out[t] = SERIES[k % len(SERIES)]
+            k += 1
+    return out
+
+
+def text_on(hex_color: str) -> str:
+    r, g, b = (int(hex_color[i:i + 2], 16) / 255 for i in (1, 3, 5))
+    return SURFACE if 0.2126 * r + 0.7152 * g + 0.0722 * b < 0.55 else INK
+
+
+# ---------------------------------------------------------------------------- mobjects
+def chip(tok: str, colors: dict, w: float = 0.42, h: float = 0.32) -> VGroup:
+    box = RoundedRectangle(corner_radius=0.05, width=w, height=h)
+    box.set_fill(colors[tok], opacity=1).set_stroke(width=0)
+    if tok == "_":
+        return VGroup(box)
+    label = T(tok, h * 42, text_on(colors[tok])).move_to(box)
+    return VGroup(box, label)
+
+
+def message(key: str, colors: dict, w: float = 0.42, h: float = 0.32) -> VGroup:
+    return VGroup(*[chip(t, colors, w, h) for t in key.split("-")]).arrange(RIGHT, buff=0.04)
+
+
+def shape(shape_name: str, color_name: str, size_name: str = "medium") -> VGroup:
+    r = {"small": 0.22, "medium": 0.32, "large": 0.42}.get(size_name, 0.32)
+    fill = OBJECT_COLORS.get(color_name, INK2)
+    mob = {"circle": lambda: Circle(radius=r),
+           "square": lambda: Square(side_length=1.7 * r),
+           "triangle": lambda: Triangle().scale(1.15 * r),
+           "star": lambda: Star(n=5, outer_radius=1.15 * r)}[shape_name]()
+    return mob.set_fill(fill, opacity=1).set_stroke(INK, width=1.5)
+
+
+def object_mob(lang: dict, i: int) -> VGroup:
+    names = lang["objects"][i].split()       # "<size> <color> <shape>"
+    return shape(names[2], names[1], names[0])
+
+
+class LexiconGrid(VGroup):
+    """Rows: shapes; columns: colours; three message lines per cell (sizes). The structure
+    is identical for every set of messages, so Transform(grid, LexiconGrid(...)) animates
+    token changes in place."""
+
+    def __init__(self, lang: dict, messages: list[str], chip_w: float = 0.3,
+                 chip_h: float = 0.23, dim: set | None = None, labels: bool = True):
+        super().__init__()
+        colors = token_color_map(lang["tokens"])
+        attrs = list(lang["attributes"].items())
+        rows, cols = attrs[0][1], attrs[1][1]
+        meanings = lang["meanings"]
+        cells = []
+        for r in range(len(rows)):
+            for c in range(len(cols)):
+                ids = [i for i, m in enumerate(meanings) if m[0] == r and m[1] == c]
+                ids.sort(key=lambda i: meanings[i][2])
+                lines = VGroup(*[message(messages[i], colors, chip_w, chip_h) for i in ids])
+                lines.arrange(DOWN, buff=0.06)
+                for i, ln in zip(ids, lines):
+                    if dim and i in dim:
+                        ln.set_opacity(0.2)
+                frame = RoundedRectangle(corner_radius=0.06, width=lines.width + 0.22,
+                                         height=lines.height + 0.2)
+                frame.set_stroke(GRID, width=1.5).set_fill(opacity=0)
+                cells.append(VGroup(frame, lines))
+        self.cells = VGroup(*cells).arrange_in_grid(len(rows), len(cols), buff=0.1)
+        self.lines = {}
+        for (r, c), cell in zip([(r, c) for r in range(len(rows)) for c in range(len(cols))],
+                                self.cells):
+            ids = sorted([i for i, m in enumerate(meanings) if m[0] == r and m[1] == c],
+                         key=lambda i: meanings[i][2])
+            for i, ln in zip(ids, cell[1]):
+                self.lines[i] = ln
+        self.add(self.cells)
+        if labels:
+            col_labels = VGroup(*[T(n, 16, INK2).next_to(self.cells[c], UP, buff=0.1)
+                                  for c, n in enumerate(cols)])
+            row_labels = VGroup(*[T(n, 16, INK2).next_to(self.cells[r * len(cols)], LEFT,
+                                                          buff=0.12)
+                                  for r, n in enumerate(rows)])
+            self.add(col_labels, row_labels)
+
+
+# ---------------------------------------------------------------------------- scenes
+class Title(Slide):
+    def construct(self):
+        title = T(TITLE, 64, weight=BOLD)
+        sub = T(SUBTITLE, 30, INK2).next_to(title, DOWN, buff=0.35)
+        who = T(AUTHOR, 22, INK2).next_to(sub, DOWN, buff=0.6)
+        # a 3-token message as a logo
+        lang = language("iterated_extended")
+        logo = message(lang["snapshots"][-1]["messages"][0], token_color_map(lang["tokens"]),
+                       0.7, 0.5).next_to(title, UP, buff=0.6)
+        self.play(LaggedStart(*[FadeIn(c, shift=UP * 0.2) for c in logo], lag_ratio=0.2))
+        self.play(Write(title), FadeIn(sub, shift=UP * 0.2))
+        self.play(FadeIn(who))
+        self.next_slide()
+
+
+class TheGame(Slide):
+    """Speaker sees a target, emits three tokens, the synthesizer turns them into sound, the
+    listener hears it and picks among four candidates."""
+    TARGET = "medium red circle"
+
+    def construct(self):
+        lang = language("iterated_extended")
+        colors = token_color_map(lang["tokens"])
+        final = lang["snapshots"][-1]["messages"]
+        t = obj_index(lang, self.TARGET)
+        key = final[t]
+        self.add(heading("The game"))
+
+        target = object_mob(lang, t).scale(1.4).move_to(LEFT * 5.2 + UP * 0.6)
+        tlabel = T("target", 20, INK2).next_to(target, DOWN)
+        speaker = RoundedRectangle(corner_radius=0.15, width=2.0, height=1.0)
+        speaker.set_stroke(INK, 2).move_to(LEFT * 2.6 + UP * 0.6)
+        slabel = T("speaker", 24).move_to(speaker)
+        self.play(FadeIn(target), FadeIn(tlabel))
+        self.play(Create(speaker), Write(slabel),
+                  Create(Arrow(target.get_right(), speaker.get_left(), buff=0.15, color=INK2)))
+        self.next_slide()
+
+        msg = message(key, colors, 0.6, 0.45).next_to(speaker, DOWN, buff=0.8)
+        self.play(LaggedStart(*[FadeIn(c, shift=DOWN * 0.2) for c in msg], lag_ratio=0.35))
+        cap = T("3 tokens from 9 sounds: a e i o u s sh h (silence)", 18, INK2)
+        self.play(FadeIn(cap.next_to(msg, DOWN, buff=0.25)))
+        self.next_slide()
+
+        spec_path = ASSETS / "spectrograms" / f"{key}.png"
+        wav = ASSETS / "audio" / f"{key}.wav"
+        spec = (ImageMobject(str(spec_path)).set(height=1.6) if spec_path.exists()
+                else Rectangle(width=2.9, height=1.6).set_fill(GRID, 1).set_stroke(width=0))
+        spec.move_to(RIGHT * 0.9 + UP * 0.6)
+        flabel = T("formant synthesizer + noise", 18, INK2).next_to(spec, UP, buff=0.15)
+        self.play(Create(Arrow(speaker.get_right(), spec.get_left(), buff=0.15, color=INK2)),
+                  FadeIn(spec), FadeIn(flabel))
+        if wav.exists():
+            self.add_sound(str(wav))
+            self.wait(wav_seconds(wav) + 0.2)
+        self.next_slide()
+
+        listener = RoundedRectangle(corner_radius=0.15, width=2.0, height=1.0)
+        listener.set_stroke(INK, 2).move_to(RIGHT * 4.3 + UP * 0.6)
+        llabel = T("listener", 24).move_to(listener)
+        names = lang["objects"]
+        m = np.array(lang["meanings"])
+        distract = [i for i in range(len(names)) if i != t and (m[i] != m[t]).sum() == 1][:3]
+        cands = [t] + distract
+        order = [cands[k] for k in (2, 0, 3, 1)]          # target not always first
+        row = VGroup(*[object_mob(lang, i) for i in order]).arrange(RIGHT, buff=0.45)
+        row.next_to(listener, DOWN, buff=0.9)
+        self.play(Create(Arrow(spec.get_right(), listener.get_left(), buff=0.15, color=INK2)),
+                  Create(listener), Write(llabel))
+        self.play(LaggedStart(*[FadeIn(o, shift=UP * 0.2) for o in row], lag_ratio=0.15))
+        self.next_slide()
+
+        pick = SurroundingRectangle(row[order.index(t)], color=GOOD, buff=0.12,
+                                    corner_radius=0.08)
+        reward = T("correct → reward for both agents", 22, GOOD).next_to(row, DOWN, buff=0.4)
+        self.play(Create(pick), FadeIn(reward))
+        self.next_slide()
+
+
+class Objective(Slide):
+    """Optional: the training objective. MathTex needs a LaTeX install; without one this
+    slide falls back to plain text."""
+
+    def construct(self):
+        self.add(heading("Training"))
+        if shutil.which("latex"):
+            eq = MathTex(r"\mathcal{L}_{\text{speaker}} = -\frac{1}{B}\sum_b (r_b-\bar r)"
+                         r"\sum_t \log \pi_\theta(m_{b,t}\mid x_b, m_{b,<t})"
+                         r"\;-\;\eta\,\mathcal{H}[\pi_\theta]", color=INK, font_size=40)
+        else:
+            eq = T("speaker: REINFORCE on the listener's success (+ entropy bonus)\n"
+                   "listener: cross-entropy on the target", 28)
+        self.play(Write(eq))
+        self.next_slide()
+
+
+GROW_SCALE = 1.0      # lexicon grid size on LanguageGrows
+HANDOVER_SCALE = 1.0  # and on IteratedLearning
+
+
+class LanguageGrows(Slide):
+    """Both languages over training, side by side, at keyframes."""
+    LEFT_COND, RIGHT_COND = "split", "iterated_extended"
+    KEYFRAMES = [0, 100, 250, 500, 1000, 2000, 3000, 5000, 7500, 10000]
+    SECONDS_PER_KEYFRAME = 0.9
+
+    def construct(self):
+        self.add(heading("A language develops"))
+        langs = [language(self.LEFT_COND), language(self.RIGHT_COND)]
+        titles = ["baseline", "iterated learning"]
+        grids, labels, steps = [], [], []
+        for k, (lang, name) in enumerate(zip(langs, titles)):
+            g = LexiconGrid(lang, snapshot_at(lang, 0)["messages"]).scale(GROW_SCALE)
+            g.move_to((LEFT if k == 0 else RIGHT) * 3.6 + DOWN * 0.45)
+            lab = T(name, 24, weight=BOLD).next_to(g, UP, buff=0.15)
+            st = T("step 0", 18, INK2).next_to(g, DOWN, buff=0.15)
+            grids.append(g), labels.append(lab), steps.append(st)
+        self.play(*[FadeIn(g) for g in grids], *[FadeIn(l) for l in labels],
+                  *[FadeIn(s) for s in steps])
+        self.next_slide()
+
+        for step in self.KEYFRAMES[1:]:
+            anims = []
+            for k, lang in enumerate(langs):
+                snap = snapshot_at(lang, step)
+                new = LexiconGrid(lang, snap["messages"]).scale(GROW_SCALE).move_to(grids[k])
+                txt = f"step {snap['step']:,}" + (f" · gen. {snap['generation']}"
+                                                   if lang["generations"] else "")
+                anims += [Transform(grids[k], new),
+                          Transform(steps[k], T(txt, 18, INK2).move_to(steps[k]))]
+            self.play(*anims, run_time=self.SECONDS_PER_KEYFRAME)
+        self.next_slide()
+
+        note = T("same chip in the same place across a row or column = a reusable word part",
+                 20, INK2).to_edge(DOWN, buff=0.25)
+        self.play(FadeIn(note))
+        self.next_slide()
+
+
+class IteratedLearning(Slide):
+    """One hand-over between generations, from real messages (assets/iterated.json)."""
+
+    def construct(self):
+        h = load("iterated.json")
+        self.add(heading("Iterated learning: a new speaker every 500 steps"))
+        test = set(h["test_ids"])
+        shown = set(h["shown"])
+        unseen = [i for i in h["train_ids"] if i not in shown]
+        lang = {"tokens": h["tokens"], "attributes": h["attributes"], "meanings": h["meanings"]}
+
+        teacher = LexiconGrid(lang, h["teacher"], dim=test).scale(HANDOVER_SCALE)
+        teacher.move_to(LEFT * 3.6 + DOWN * 0.35)
+        blank = ["_-_-_"] * len(h["objects"])
+        student = LexiconGrid(lang, blank, dim=set(range(len(blank)))).scale(HANDOVER_SCALE)
+        student.move_to(RIGHT * 3.6 + DOWN * 0.35)
+        tl = T(f"old speaker (generation {h['generation']})", 22, weight=BOLD)
+        sl = T("new speaker", 22, weight=BOLD)
+        tl.next_to(teacher, UP, buff=0.15), sl.next_to(student, UP, buff=0.15)
+        self.play(FadeIn(teacher), FadeIn(tl), FadeIn(student), FadeIn(sl))
+        self.next_slide()
+
+        cap = T("taught 60% of the objects by imitation", 22, INK2).to_edge(DOWN, buff=0.3)
+        taught = LexiconGrid(lang, [h["teacher"][i] if i in shown else "_-_-_"
+                                    for i in range(len(blank))],
+                             dim=set(range(len(blank))) - shown).scale(HANDOVER_SCALE).move_to(student)
+        self.play(*[Indicate(teacher.lines[i], color=SERIES[0], scale_factor=1.05)
+                    for i in shown], FadeIn(cap))
+        self.play(Transform(student, taught))
+        self.next_slide()
+
+        guessed = LexiconGrid(lang, [h["student"][i] if (i in shown or i in unseen) else "_-_-_"
+                                     for i in range(len(blank))], dim=test).scale(HANDOVER_SCALE)
+        guessed.move_to(student)
+        cap2 = T("…and has to guess the rest. Green: same word as the old speaker",
+                 22, INK2).to_edge(DOWN, buff=0.3)
+        self.play(Transform(student, guessed), Transform(cap, cap2))
+        marks = VGroup(*[SurroundingRectangle(student.lines[i], buff=0.03, corner_radius=0.04,
+                                              color=GOOD if h["student"][i] == h["teacher"][i]
+                                              else BAD, stroke_width=2.5) for i in unseen])
+        self.play(LaggedStart(*[Create(m) for m in marks], lag_ratio=0.05))
+        self.next_slide()
+
+        logged = h["logged"]
+        msg = (f"This hand-over: {logged.get('unseen_match', 0):.0%} of the untaught words reproduced.\n"
+               "After 19 hand-overs, only structure that can be learned from part of the data is left.")
+        self.play(Transform(cap, T(msg, 22, INK).to_edge(DOWN, buff=0.3)))
+        self.next_slide()
+
+
+class HearTheDifference(Slide):
+    """Minimal pairs: the same object in four colours, in each language. Audio comes from
+    assets/audio (prepare_assets.py renders it slower than training so people can hear it)."""
+    BASE = "medium red circle"
+    VARY = "color"
+    CONDS = [("split", "baseline"), ("iterated_extended", "iterated learning"),
+             ("ceiling", "designed language")]
+
+    def construct(self):
+        self.add(heading("Listen: change only the colour"))
+        rows = []
+        y = 1.6
+        for cond, name in self.CONDS:
+            path = ASSETS / "languages" / f"{cond}.json"
+            if not path.exists():
+                continue
+            lang = json.loads(path.read_text())
+            colors = token_color_map(lang["tokens"])
+            final = lang["snapshots"][-1]["messages"]
+            m = np.array(lang["meanings"])
+            b = obj_index(lang, self.BASE)
+            a = list(lang["attributes"]).index(self.VARY)
+            ids = [int(np.flatnonzero((m == np.where(np.arange(m.shape[1]) == a, v, m[b])).all(1))[0])
+                   for v in range(len(lang["attributes"][self.VARY]))]
+            items = VGroup(*[VGroup(object_mob(lang, i).scale(0.8),
+                                    message(final[i], colors, 0.5, 0.38)).arrange(DOWN, buff=0.15)
+                             for i in ids]).arrange(RIGHT, buff=0.7)
+            label = T(name, 24, weight=BOLD)
+            row = VGroup(label, items).arrange(RIGHT, buff=0.8).move_to(UP * y)
+            label.align_to(LEFT * 6.3, LEFT)
+            items.next_to(label, RIGHT, buff=0.8).align_to(LEFT * 2.2, LEFT)
+            rows.append((row, items, [final[i] for i in ids]))
+            y -= 2.1
+
+        for row, items, keys in rows:
+            self.play(FadeIn(row))
+            for item, key in zip(items, keys):
+                wav = ASSETS / "audio" / f"{key}.wav"
+                box = SurroundingRectangle(item, color=SERIES[0], buff=0.1, corner_radius=0.08)
+                self.play(Create(box), run_time=0.2)
+                if wav.exists():
+                    self.add_sound(str(wav))
+                    self.wait(wav_seconds(wav) + 0.25)
+                self.play(FadeOut(box), run_time=0.15)
+            self.next_slide()
+
+
+class Results(Slide):
+    """Held-out accuracy per condition: bar = mean over seeds, dots = seeds."""
+    METRIC, LABEL = "test_acc_standard", "accuracy on held-out objects"
+
+    def construct(self):
+        res = load("results.json")
+        self.add(heading("Does it generalise?"))
+        conds = list(res)
+        x0, width, height, gap = -5.2, 1.3, 4.2, 0.75
+        base_y = -2.6
+        axis = Line([x0 - 0.4, base_y, 0], [x0 + len(conds) * (width + gap), base_y, 0],
+                    color=INK2, stroke_width=2)
+        ticks = VGroup()
+        for v in (0.25, 0.5, 0.75, 1.0):
+            y = base_y + v * height
+            ticks.add(DashedLine([x0 - 0.4, y, 0], [axis.get_end()[0], y, 0],
+                                 color=INK2 if v == 0.25 else GRID,
+                                 stroke_width=1.6 if v == 0.25 else 1.2),
+                      T(f"{v:.2f}", 16, INK2).move_to([x0 - 0.85, y, 0]))
+        chance = T("chance", 14, INK2).move_to([axis.get_end()[0] + 0.45, base_y + 0.25 * height, 0])
+        self.play(Create(axis), FadeIn(ticks), FadeIn(chance),
+                  FadeIn(T(self.LABEL, 20, INK2).next_to(axis, DOWN, buff=1.0)))
+        for k, cond in enumerate(conds):
+            r = res[cond]
+            cx = x0 + width / 2 + k * (width + gap)
+            mean = r[f"{self.METRIC}_mean"]
+            color = INK2 if cond == "ceiling" else SERIES[0 if cond == "split" else 2]
+            bar = Rectangle(width=width, height=max(mean * height, 0.01))
+            bar.set_fill(color, 0.85).set_stroke(width=0)
+            bar.move_to([cx, base_y + mean * height / 2, 0])
+            rng = np.random.default_rng(k)
+            dots = VGroup(*[Circle(radius=0.05).set_fill(INK, 1).set_stroke(width=0).move_to(
+                [cx + rng.uniform(-0.3, 0.3), base_y + v * height, 0]) for v in r[self.METRIC]])
+            val = T(f"{mean:.2f}", 18, SURFACE, weight=BOLD).move_to([cx, base_y + 0.3, 0])
+            name = T(r["label"], 16, INK).next_to(np.array([cx, base_y, 0.0]), DOWN, buff=0.2)
+            self.play(FadeIn(bar, shift=UP * 0.3), FadeIn(name), run_time=0.5)
+            self.play(LaggedStart(*[FadeIn(d) for d in dots], lag_ratio=0.05), FadeIn(val),
+                      run_time=0.6)
+            self.next_slide()
+
+
+class Takeaways(Slide):
+    POINTS = [
+        "Agents invent a working spoken code from scratch (≈90% on trained objects).",
+        "Without pressure, the code is mostly memorised: weak on new objects.",
+        "Iterated learning makes the code more compositional and generalise better.",
+        "Part of that comes from simplifying: some languages drop an attribute.",
+        "A designed compositional code reaches 94%: room left for better pressures.",
+    ]
+
+    def construct(self):
+        self.add(heading("Takeaways"))
+        items = VGroup(*[T(f"•  {p}", 26) for p in self.POINTS]).arrange(DOWN, buff=0.35,
+                                                                        aligned_edge=LEFT)
+        items.move_to(ORIGIN + DOWN * 0.3)
+        for it in items:
+            self.play(FadeIn(it, shift=RIGHT * 0.2))
+            self.next_slide()
+
+
+# Talk order (used by the commands in README.md).
+SCENES = ["Title", "TheGame", "LanguageGrows", "IteratedLearning", "HearTheDifference",
+          "Results", "Takeaways"]

@@ -70,7 +70,152 @@ _RESUME_SAFE = {"train": ["steps", "log_every", "eval_every", "eval_batches", "c
 
 
 # Options added after some runs were trained; a config without them means these values.
-_DEFAULTS = {"game": {"neighbor_weight": 1.0}, "train": {"listener_reset_every": 0}}
+_DEFAULTS = {"game": {"neighbor_weight": 1.0},
+             "train": {"listener_reset_every": 0, "blind_listeners": 0, "blind_fraction": 0.2,
+                       "blind_weight": 0.5, "blind_redraw_every": 1000,
+                       "blind_batch_size": 64, "speaker_objective": "reinforce",
+                       "expert_tokens": ["i", "u", "s", "h"], "generation_every": 0,
+                       "imitation_fraction": 0.6, "imitation_steps": 300,
+                       "imitation_batch_size": 64, "iterated_reset_listener": True}}
+
+
+def _reward(logits: torch.Tensor, target_pos: torch.Tensor, kind: str) -> torch.Tensor:
+    if kind == "logprob":   # denser signal: log p(target) under the listener
+        return F.log_softmax(logits, -1).gather(1, target_pos[:, None]).squeeze(1)
+    return (logits.argmax(-1) == target_pos).float()   # 1 if the listener picked the target
+
+
+class BlindSpotListeners:
+    """Extra listeners that reward the speaker for languages that generalise.
+
+    Each listener has a "blind spot": a random fraction of the *training* objects that it
+    never plays with (as target or distractor), chosen so every attribute value stays among
+    the objects it does see. Every step, each listener
+      * learns from familiar games (all objects from its seen set), and
+      * plays novel games (target from its blind spot, distractors from all training
+        objects) that it does NOT learn from. The speaker is rewarded for these.
+    A listener can only pick out an object it never trained on if the message is built from
+    parts it learned on other objects, so this reward favours reusable (compositional)
+    languages without ever using the real held-out objects. Every redraw_every steps the
+    listeners are re-initialised and their blind spots redrawn, so the speaker cannot fit
+    one listener's guesses for particular objects. The main listener is unaffected and is
+    still the one that is evaluated.
+    """
+
+    def __init__(self, cfg: dict, env: game.Game, channel: AcousticChannel):
+        t = cfg["train"]
+        self.n = t.get("blind_listeners", 0)
+        self.fraction = t.get("blind_fraction", 0.2)
+        self.weight = t.get("blind_weight", 0.5)
+        self.redraw_every = t.get("blind_redraw_every", 1000)
+        self.batch_size = t.get("blind_batch_size", 64)
+        self.kind = t["reward"]
+        self.decay = t["baseline_decay"]
+        self.env, self.channel = env, channel
+        self.listeners = [models.Listener(obs_dim=env.obs_dim, fs=channel.fs,
+                                          **cfg["model"]["listener"]) for _ in range(self.n)]
+        params = [p for lst in self.listeners for p in lst.parameters()]
+        self.opt = torch.optim.Adam(params, lr=t["lr_listener"]) if params else None
+        self.baseline = math.log(1 / env.n_candidates) if self.kind == "logprob" else 0.0
+        self.spots: list[tuple[np.ndarray, np.ndarray]] = []   # (seen, blind) per listener
+
+    def params(self):
+        return [p for lst in self.listeners for p in lst.parameters()]
+
+    def redraw(self, rng: np.random.Generator, reset: bool):
+        if reset:
+            for lst in self.listeners:
+                for m in lst.modules():
+                    if m is not lst and hasattr(m, "reset_parameters"):
+                        m.reset_parameters()
+            self.opt.state.clear()                       # fresh Adam moments
+        self.spots = [self.env.hold_out(self.env.train_ids, self.fraction, rng)
+                      for _ in range(self.n)]
+
+    def losses(self, speaker, feats, rng):
+        """(speaker loss term, listener loss, rewards of the novel games, stats)."""
+        spk_terms, lst_losses, rewards, fam_acc, nov_acc = [], [], [], [], []
+        for lst, (seen, blind) in zip(self.listeners, self.spots):
+            fam = self.env.sample(self.batch_size, seen, seen, rng)
+            fam_pos = torch.from_numpy(fam.target_pos)
+            with torch.no_grad():
+                fam_tokens = speaker(feats[fam.targets]).tokens
+            fam_logits = lst(self.channel(fam_tokens), feats[fam.candidates])
+            lst_losses.append(F.cross_entropy(fam_logits, fam_pos))
+            fam_acc.append((fam_logits.argmax(-1) == fam_pos).float().mean().item())
+
+            nov = self.env.sample(self.batch_size, blind, self.env.train_ids, rng)
+            nov_pos = torch.from_numpy(nov.target_pos)
+            out = speaker(feats[nov.targets])
+            with torch.no_grad():                        # the listener never learns these
+                nov_logits = lst(self.channel(out.tokens), feats[nov.candidates])
+                r = _reward(nov_logits, nov_pos, self.kind)
+            spk_terms.append(-((r - self.baseline) * out.log_probs.sum(1)).mean())
+            rewards.append(r)
+            nov_acc.append((nov_logits.argmax(-1) == nov_pos).float().mean().item())
+        stats = dict(familiar_acc=float(np.mean(fam_acc)), novel_acc=float(np.mean(nov_acc)))
+        return (self.weight * torch.stack(spk_terms).mean(), torch.stack(lst_losses).mean(),
+                torch.cat(rewards), stats)
+
+    def update_baseline(self, rewards: torch.Tensor):
+        self.baseline = self.decay * self.baseline + (1 - self.decay) * rewards.mean().item()
+
+    def state_dict(self) -> dict:
+        return {"listeners": [lst.state_dict() for lst in self.listeners],
+                "optimizer": self.opt.state_dict(), "baseline": self.baseline,
+                "spots": [(s.tolist(), b.tolist()) for s, b in self.spots]}
+
+    def load_state_dict(self, state: dict):
+        for lst, sd in zip(self.listeners, state["listeners"]):
+            lst.load_state_dict(sd)
+        self.opt.load_state_dict(state["optimizer"])
+        self.baseline = state["baseline"]
+        self.spots = [(np.array(s), np.array(b)) for s, b in state["spots"]]
+
+
+# --------------------------------------------------------------------------------------------
+# Imitation: the ceiling control and iterated learning both teach the speaker messages
+# by supervised learning instead of (or before) REINFORCE.
+# --------------------------------------------------------------------------------------------
+
+def designed_language(env: game.Game, channel: AcousticChannel,
+                      token_names: list[str]) -> np.ndarray:
+    """A hand-designed, perfectly compositional language: position a names attribute a, and
+    value v of every attribute is token_names[v] (the position tells the attributes apart).
+    Positions beyond the number of attributes repeat token_names[0]. (n_objects, msg_len)."""
+    attrs = list(env.attributes.values())
+    if channel.msg_len < len(attrs):
+        raise ValueError(f"msg_len {channel.msg_len} < {len(attrs)} attributes")
+    if max(len(v) for v in attrs) > len(token_names):
+        raise ValueError(f"expert_tokens needs at least {max(len(v) for v in attrs)} tokens")
+    missing = [t for t in token_names if t not in channel.tokens]
+    if missing:
+        raise ValueError(f"expert_tokens {missing} are not in the channel's inventory")
+    ids = [channel.tokens.index(t) for t in token_names]
+    msgs = np.full((len(env.objects), channel.msg_len), ids[0], dtype=np.int64)
+    for i, obj in enumerate(env.objects):
+        for a, (vals, v) in enumerate(zip(attrs, obj.values)):
+            msgs[i, a] = ids[vals.index(v)]
+    return msgs
+
+
+def imitation_loss(speaker: models.Speaker, obs: torch.Tensor, tokens: torch.Tensor):
+    """Cross-entropy of the given messages under the speaker (teacher forcing)."""
+    return -speaker.evaluate(obs, tokens).log_probs.sum(1).mean()
+
+
+@torch.no_grad()
+def _greedy(speaker: models.Speaker, feats: torch.Tensor) -> np.ndarray:
+    return speaker(feats, greedy=True).tokens.numpy()
+
+
+def _reinit(model: torch.nn.Module, opt: torch.optim.Optimizer):
+    """Fresh weights for every submodule, and fresh Adam moments for its parameters."""
+    for m in model.modules():
+        if m is not model and hasattr(m, "reset_parameters"):
+            m.reset_parameters()
+    for p in model.parameters():
+        opt.state.pop(p, None)
 
 
 def _comparable(cfg: dict) -> dict:
@@ -117,7 +262,8 @@ def _resume_point(cfg: dict, out_dir: Path) -> dict | None | str:
 
 
 def _clear_run(out_dir: Path):
-    for p in [*out_dir.glob("checkpoint*.pt"), out_dir / "metrics.jsonl", out_dir / "lexicon.jsonl"]:
+    for p in [*out_dir.glob("checkpoint*.pt"), out_dir / "metrics.jsonl", out_dir / "lexicon.jsonl",
+              out_dir / "generations.jsonl"]:
         if p.exists():
             p.unlink()
 
@@ -172,6 +318,16 @@ def train(cfg: dict | str | Path, resume: bool = True) -> str:
     # pushing the speaker towards random messages before the listener can learn anything.
     # (The accuracy reward keeps 0 so existing runs are reproduced exactly.)
     baseline = math.log(1 / env.n_candidates) if t["reward"] == "logprob" else 0.0
+    blind = BlindSpotListeners(cfg, env, channel)   # no-op unless train.blind_listeners > 0
+    # Ceiling control: speaker_objective "imitate" trains the speaker only to reproduce a
+    # hand-designed compositional language on the training objects (no REINFORCE).
+    objective = t.get("speaker_objective", "reinforce")
+    if objective not in ("reinforce", "imitate"):
+        raise ValueError(f"train.speaker_objective must be reinforce or imitate, not {objective!r}")
+    expert = (torch.from_numpy(designed_language(env, channel, t.get("expert_tokens",
+                                                                     ["i", "u", "s", "h"])))
+              if objective == "imitate" else None)
+    gen_every = t.get("generation_every", 0)        # iterated learning; 0 = off
     if state:
         # Restore everything the next step depends on, so the continuation is identical to
         # a run that was never interrupted.
@@ -179,12 +335,50 @@ def train(cfg: dict | str | Path, resume: bool = True) -> str:
         listener.load_state_dict(state["listener"])
         opt.load_state_dict(state["optimizer"])
         baseline = state["baseline"]
+        if blind.n:
+            blind.load_state_dict(state["blind"])
         rng.bit_generator.state = state["np_rng"]
         torch.set_rng_state(state["torch_rng"])
         _truncate_jsonl(out_dir / "metrics.jsonl", start)
         _truncate_jsonl(out_dir / "lexicon.jsonl", start, keep_header=True)
+        _truncate_jsonl(out_dir / "generations.jsonl", start)
         print(f"resuming {out_dir} from step {start} of {t['steps']}")
     log = open(out_dir / "metrics.jsonl", "a" if state else "w")
+    gen_log = open(out_dir / "generations.jsonl", "a" if state else "w") if gen_every else None
+
+    def new_generation(step: int):
+        """Iterated learning (Kirby; Ren et al. 2020): replace the speaker (and by default
+        the listener) with fresh networks; the new speaker learns the previous speaker's
+        language by imitation from a random subset of the training objects only, and must
+        guess messages for the rest. Languages that survive this transmission bottleneck
+        are the ones that can be inferred from part of the data, i.e. compositional ones."""
+        old = _greedy(speaker, feats)
+        _reinit(speaker, opt)
+        if t.get("iterated_reset_listener", True):
+            _reinit(listener, opt)
+        perm = rng.permutation(env.train_ids)
+        n_shown = int(round(t.get("imitation_fraction", 0.6) * len(perm)))
+        shown, unseen = np.sort(perm[:n_shown]), np.sort(perm[n_shown:])
+        old_t = torch.from_numpy(old)
+        opt_i = torch.optim.Adam(speaker.parameters(), lr=t["lr_speaker"])
+        for _ in range(t.get("imitation_steps", 300)):
+            idx = rng.choice(shown, size=t.get("imitation_batch_size", 64))
+            loss_i = imitation_loss(speaker, feats[idx], old_t[idx])
+            opt_i.zero_grad()
+            loss_i.backward()
+            opt_i.step()
+        new = _greedy(speaker, feats)
+        rec = {"step": step, "generation": (step - 1) // gen_every, "shown": len(shown),
+               # how much of the old language the new speaker reproduces: on the objects it
+               # was taught, and on the ones it had to infer (a direct learnability measure)
+               "shown_match": float((new[shown] == old[shown]).all(1).mean()),
+               "unseen_match": float((new[unseen] == old[unseen]).all(1).mean()),
+               "unseen_token_match": float((new[unseen] == old[unseen]).mean())}
+        gen_log.write(json.dumps(rec) + "\n")
+        gen_log.flush()
+        print(f"step {step}: generation {rec['generation']}: new speaker reproduces "
+              f"{rec['shown_match']:.2f} of taught messages, {rec['unseen_match']:.2f} of "
+              f"untaught ones ({rec['unseen_token_match']:.2f} of tokens)", flush=True)
 
     # lexicon.jsonl: a header line, then every object's greedy message every lexicon_every
     # steps (cheap; lets notebooks/ plot how the language forms at fine time resolution).
@@ -201,10 +395,13 @@ def train(cfg: dict | str | Path, resume: bool = True) -> str:
         torch.save({"config": cfg, "step": step, "speaker": speaker.state_dict(),
                     "listener": listener.state_dict(), "optimizer": opt.state_dict(),
                     "baseline": baseline, "np_rng": rng.bit_generator.state,
-                    "torch_rng": torch.get_rng_state()}, path)
+                    "torch_rng": torch.get_rng_state(),
+                    **({"blind": blind.state_dict()} if blind.n else {})}, path)
         print(f"saved {path}")
 
     if not state:
+        if blind.n:
+            blind.redraw(rng, reset=False)
         lex.write(json.dumps({"objects": [str(o) for o in env.objects],
                               "attributes": env.attributes, "tokens": channel.tokens,
                               "train_ids": env.train_ids.tolist(),
@@ -225,6 +422,13 @@ def train(cfg: dict | str | Path, resume: bool = True) -> str:
             for p in listener.parameters():
                 opt.state.pop(p, None)            # fresh Adam moments for the new listener
             print(f"step {step}: listener reset", flush=True)
+        # Same timing rule for the blind-spot listeners: new listeners, new blind spots.
+        if blind.n and blind.redraw_every and step > 1 and (step - 1) % blind.redraw_every == 0:
+            blind.redraw(rng, reset=True)
+            print(f"step {step}: blind-spot listeners reset, blind spots redrawn", flush=True)
+        # Iterated learning: same timing rule (start of the step after a multiple of N).
+        if gen_every and step > 1 and (step - 1) % gen_every == 0:
+            new_generation(step)
 
         b = env.sample_batch(t["batch_size"], "train", rng)
         target_pos = torch.from_numpy(b.target_pos)
@@ -235,27 +439,38 @@ def train(cfg: dict | str | Path, resume: bool = True) -> str:
 
         listener_loss = F.cross_entropy(logits, target_pos)
         with torch.no_grad():
-            if t["reward"] == "logprob":   # denser signal: log p(target) under the listener
-                reward = F.log_softmax(logits, -1).gather(1, target_pos[:, None]).squeeze(1)
-            else:                          # 1 if the listener picked the target, else 0
-                reward = (logits.argmax(-1) == target_pos).float()
+            reward = _reward(logits, target_pos, t["reward"])
             advantage = reward - baseline
-        speaker_loss = (-(advantage * out.log_probs.sum(1)).mean()
-                        - t["entropy_coef"] * out.entropies.mean())
+        if expert is None:
+            speaker_loss = (-(advantage * out.log_probs.sum(1)).mean()
+                            - t["entropy_coef"] * out.entropies.mean())
+        else:   # ceiling control: imitate the designed language on this batch's targets
+            speaker_loss = imitation_loss(speaker, feats[b.targets], expert[b.targets])
+        loss = speaker_loss + listener_loss
+        if blind.n:
+            blind_speaker_loss, blind_listener_loss, blind_rewards, blind_stats = blind.losses(
+                speaker, feats, rng)
+            loss = loss + blind_speaker_loss + blind_listener_loss
+            blind.opt.zero_grad()
 
         opt.zero_grad()
-        (speaker_loss + listener_loss).backward()
+        loss.backward()
         torch.nn.utils.clip_grad_norm_(list(speaker.parameters()) + list(listener.parameters()),
                                        t["grad_clip"])
         opt.step()
         baseline = t["baseline_decay"] * baseline + (1 - t["baseline_decay"]) * reward.mean().item()
+        if blind.n:
+            torch.nn.utils.clip_grad_norm_(blind.params(), t["grad_clip"])
+            blind.opt.step()
+            blind.update_baseline(blind_rewards)
 
         if step % t["log_every"] == 0:
             rec = dict(step=step,
                        acc=(logits.argmax(-1) == target_pos).float().mean().item(),
                        listener_loss=listener_loss.item(),
                        entropy=out.entropies.mean().item(),
-                       distinct_msgs=len({tuple(m) for m in out.tokens.tolist()}))
+                       distinct_msgs=len({tuple(m) for m in out.tokens.tolist()}),
+                       **(blind_stats if blind.n else {}))
             if step % t["eval_every"] == 0:
                 rec["eval_train_acc"] = evaluate.accuracy(
                     speaker, listener, env, channel, "train", t["eval_batches"])
@@ -274,6 +489,8 @@ def train(cfg: dict | str | Path, resume: bool = True) -> str:
 
     log.close()
     lex.close()
+    if gen_log:
+        gen_log.close()
     save_checkpoint(out_dir / "checkpoint.pt", t["steps"])
     for obj, msg, split in evaluate.lexicon(speaker, env, channel.tokens):
         print(f"  {obj:<28} {msg:<14} {split}")

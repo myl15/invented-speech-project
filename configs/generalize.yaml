@@ -1,0 +1,17 @@
+# split.yaml plus a reward for generalisation that never uses the real held-out objects.
+# Two extra "blind-spot" listeners each skip a random 20% of the training objects entirely.
+# Every step they learn from games with the objects they do see, and play games whose target
+# is from their blind spot, which they do not learn from. The speaker gets half its usual
+# reward weight for those novel games: a listener can only recognise an object it never
+# trained on if the message is built from reusable parts. The blind-spot listeners are
+# replaced, and their blind spots redrawn, every 1000 steps. The main listener and all
+# evaluation are as in split.yaml. About 2-3x slower per step than split.
+extends: split.yaml
+
+train:
+  blind_listeners: 2
+  blind_fraction: 0.2
+  blind_weight: 0.5
+  blind_redraw_every: 1000
+  blind_batch_size: 64
+  out_dir: runs/generalize

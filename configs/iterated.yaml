@@ -1,0 +1,18 @@
+# split.yaml with iterated learning (Kirby; Ren et al. 2020, "Compositional languages emerge
+# in a neural iterated learning model"). Every 1000 steps a new speaker and a new listener
+# replace the old ones. The new speaker first learns the old speaker's language by imitation
+# from a random 60% of the training objects, then the pair plays as usual. It must infer
+# messages for the other 40%, so a language survives the generations only if it can be
+# learned from part of the data. The last generation plays for the final 1000 steps.
+# generations.jsonl records how much of the old language each new speaker reproduces on
+# objects it was and was not taught.
+extends: split.yaml
+
+train:
+  generation_every: 500
+  imitation_fraction: 0.6
+  imitation_steps: 300
+  imitation_batch_size: 64
+  iterated_reset_listener: true
+  out_dir: runs/iterated_extended
+  steps: 10000

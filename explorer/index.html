@@ -1,0 +1,531 @@
+<title>Invented Speech Explorer</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@500;600&family=Space+Grotesk:wght@500;600;700&display=swap">
+<style>
+/* Layout: one shared control bar over two lexicon panels compared side by side, then
+   minimal-pair listening, then the all-seed results table. Chip colours = tokens, the
+   same palette as the project's figures. */
+:root {
+  --bg: #fcfcfb; --panel: #f4f3ef; --raised: #ffffff; --fg: #121210; --muted: #5b5a55;
+  --line: #e1e0db; --accent: #2a78d6; --accent-soft: #dbe8f8; --good: #128a5f; --bad: #c73b3a;
+  --silence: #c4c3bd; --hl: #f6e6b0;
+  --t0: #2a78d6; --t1: #eb6834; --t2: #1baf7a; --t3: #eda100; --t4: #e87ba4; --t5: #008300;
+  --t6: #6250d6; --t7: #e34948;
+  --obj-red: #e34948; --obj-green: #008300; --obj-blue: #2a78d6; --obj-yellow: #eda100;
+  --display: "Space Grotesk", "Inter", system-ui, sans-serif;
+  --body: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+  --chip: clamp(15px, 1.75vw, 24px);
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #141413; --panel: #1c1b19; --raised: #232220; --fg: #ecebe7; --muted: #a3a19b;
+  --line: #34332f; --accent: #6aa6ec; --accent-soft: #1f3550; --good: #3cc493; --bad: #f07272;
+  --silence: #55534e; --hl: #4d4220; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #141413; --panel: #1c1b19; --raised: #232220; --fg: #ecebe7; --muted: #a3a19b;
+  --line: #34332f; --accent: #6aa6ec; --accent-soft: #1f3550; --good: #3cc493; --bad: #f07272;
+  --silence: #55534e; --hl: #4d4220; color-scheme: dark }
+
+body { background: var(--bg); color: var(--fg); font-family: var(--body); font-size: 15px;
+  line-height: 1.5; padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 0 48px; }
+body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px);
+  z-index: 10; background: var(--bg); }
+.wrap { max-width: 1320px; margin: 0 auto; display: flex; flex-direction: column; gap: 28px; }
+h1, h2, h3 { font-family: var(--display); text-wrap: balance; margin: 0; letter-spacing: -0.01em; }
+h1 { font-size: clamp(28px, 4vw, 40px); font-weight: 700; }
+h2 { font-size: 21px; font-weight: 600; }
+p { margin: 0; }
+.muted { color: var(--muted); }
+.mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+button, select, input { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+header.intro { padding-top: 32px; display: grid; gap: 10px; max-width: 75ch; }
+header.intro .lede { font-size: 16.5px; }
+.how { display: flex; flex-wrap: wrap; gap: 6px 22px; color: var(--muted); font-size: 14px; }
+.how b { color: var(--fg); font-weight: 600; }
+
+/* control bar */
+.controls { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 5; background: var(--bg);
+  border-bottom: 1px solid var(--line); padding-block: 12px; display: flex; flex-wrap: wrap;
+  gap: 12px 20px; align-items: end; }
+.field { display: grid; gap: 4px; min-width: 0; }
+.field > span { font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.07em; color: var(--muted);
+  font-weight: 600; }
+select { background: var(--raised); border: 1px solid var(--line); border-radius: 8px;
+  padding: 7px 30px 7px 10px; max-width: 100%; }
+.scrub { flex: 1 1 320px; display: grid; gap: 4px; min-width: 0; }
+.scrub-row { display: flex; align-items: center; gap: 12px; }
+input[type=range] { flex: 1; min-width: 0; accent-color: var(--accent); }
+.btn { border: 1px solid var(--line); background: var(--raised); border-radius: 8px; padding: 7px 13px;
+  cursor: pointer; font-weight: 500; white-space: nowrap; }
+.btn:hover { border-color: var(--accent); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--bg); }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.seg button { border: 0; background: var(--raised); padding: 7px 11px; cursor: pointer; }
+.seg button[aria-pressed="true"] { background: var(--accent-soft); color: var(--fg); font-weight: 600; }
+.steplabel { min-width: 7.5ch; text-align: right; }
+.note { font-size: 13px; color: var(--muted); min-height: 1.2em; }
+
+/* panels */
+.panels { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; }
+@media (max-width: 1050px) { .panels { grid-template-columns: minmax(0, 1fr); } }
+.panel { background: var(--panel); border-radius: 14px; padding: 18px; display: grid; gap: 14px; min-width: 0; }
+.panel-head { display: grid; gap: 4px; }
+.panel-head .desc { font-size: 13.5px; color: var(--muted); }
+.stats { display: flex; flex-wrap: wrap; gap: 6px; }
+.pill { font-size: 12.5px; padding: 2px 9px; border-radius: 999px; background: var(--raised);
+  border: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+.pill.done { border-color: var(--muted); color: var(--muted); }
+.gridwrap { overflow-x: auto; }
+.lex { display: grid; grid-template-columns: auto repeat(4, minmax(0, 1fr)); gap: 6px; min-width: max-content; }
+.lex .colh, .lex .rowh { font-size: 12.5px; color: var(--muted); }
+.lex .colh { text-align: center; padding-bottom: 2px; }
+.lex .rowh { align-self: center; padding-right: 6px; text-align: right; }
+.cell { background: var(--raised); border: 1px solid var(--line); border-radius: 9px; padding: 5px;
+  display: grid; gap: 3px; justify-content: center; }
+.line { display: flex; align-items: center; gap: 3px; padding: 3px 4px; border-radius: 6px; cursor: pointer;
+  border: 1.5px solid transparent; background: none; }
+.line .sz { width: 1.1ch; font-size: 10px; color: var(--muted); font-family: var(--mono); }
+.line.held { border: 1.5px dashed var(--muted); }
+.line.sel { background: var(--accent-soft); }
+.line.playing { background: var(--hl); }
+.line:hover { border-color: var(--accent); }
+.chip { width: var(--chip); height: calc(var(--chip) * 0.8); border-radius: 4px; display: grid; place-items: center;
+  font-family: var(--mono); font-size: calc(var(--chip) * 0.42); font-weight: 600; line-height: 1;
+  transition: background-color .15s; }
+.line.changed .chip { box-shadow: 0 0 0 1.5px var(--fg); }
+.chart { width: 100%; height: auto; display: block; }
+.chart text { fill: var(--muted); font-size: 10px; font-family: var(--body); }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12.5px; color: var(--muted); }
+.legend i { display: inline-block; width: 14px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 5px; }
+
+/* listening */
+.listen { display: grid; gap: 14px; }
+.listen-top { display: flex; flex-wrap: wrap; gap: 12px 18px; align-items: center; }
+.objname { display: flex; align-items: center; gap: 10px; font-family: var(--display); font-size: 19px; font-weight: 600; }
+.btnrow { display: flex; flex-wrap: wrap; gap: 8px; }
+.pairs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+@media (max-width: 760px) { .pairs { grid-template-columns: minmax(0, 1fr); } }
+.pairbox { background: var(--panel); border-radius: 12px; padding: 14px; display: grid; gap: 8px; min-width: 0; }
+.pairbox h3 { font-size: 15px; }
+.seq { display: flex; flex-wrap: wrap; gap: 10px; }
+.seqitem { display: grid; justify-items: center; gap: 4px; padding: 6px; border-radius: 8px; border: 1.5px solid transparent;
+  background: var(--raised); cursor: pointer; }
+.seqitem.playing { background: var(--hl); }
+.seqitem.held { border: 1.5px dashed var(--muted); }
+.seqitem small { font-size: 11px; color: var(--muted); }
+.verdict { font-size: 13px; color: var(--muted); }
+
+/* guide + table */
+.guide { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px 28px; font-size: 14px; }
+.guide div { display: grid; gap: 4px; }
+.guide b { font-family: var(--display); font-size: 15px; }
+.tokens { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.tablewrap { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 14px; min-width: 640px; }
+th, td { padding: 8px 10px; text-align: right; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+th:first-child, td:first-child { text-align: left; }
+th { font-size: 12px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .05em; }
+tr.control td { color: var(--muted); font-style: italic; }
+td .sd { color: var(--muted); font-size: 12px; }
+.loading { padding: 40px 0; color: var(--muted); }
+@media (prefers-reduced-motion: reduce) { .chip { transition: none; } }
+</style>
+
+<div class="wrap">
+  <header class="intro">
+    <h1>Invented Speech Explorer</h1>
+    <p class="lede">Two neural agents play a guessing game about 48 objects. The speaker can only make sounds: three tokens from a formant synthesizer. Over training the pair invents a spoken code. Compare how that code forms under different training setups, and listen to it.</p>
+    <div class="how"><span><b>Scrub or press Play</b> to watch training.</span><span><b>Click any message</b> to hear it.</span><span><b>Vary one attribute</b> below to hear whether only one part of the word changes.</span></div>
+  </header>
+
+  <section class="controls" aria-label="Controls">
+    <label class="field"><span>Left</span><select id="condA"></select></label>
+    <label class="field"><span>Right</span><select id="condB"></select></label>
+    <label class="field"><span>Seed</span><select id="seed"></select></label>
+    <div class="scrub">
+      <span class="field"><span>Training step</span></span>
+      <div class="scrub-row">
+        <button class="btn primary" id="play" type="button">Play</button>
+        <input type="range" id="step" min="0" max="10000" step="50" value="10000" aria-label="Training step">
+        <span class="mono steplabel" id="steplabel">10,000</span>
+      </div>
+    </div>
+    <div class="field"><span>Sound</span>
+      <div class="seg" role="group" aria-label="Playback speed">
+        <button type="button" id="spdSlow" aria-pressed="true">Slowed ×1.6</button>
+        <button type="button" id="spdNormal" aria-pressed="false">Agent speed</button>
+      </div>
+    </div>
+    <p class="note" id="note" style="flex-basis:100%"></p>
+  </section>
+
+  <div class="loading" id="loading">Loading the languages…</div>
+  <section class="panels" id="panels" hidden></section>
+
+  <section class="listen" id="listen" hidden>
+    <h2>Listen for structure</h2>
+    <div class="listen-top">
+      <div class="objname" id="objname"></div>
+      <div class="btnrow">
+        <button class="btn" type="button" data-vary="">Play this object</button>
+        <button class="btn" type="button" data-vary="shape">Vary shape</button>
+        <button class="btn" type="button" data-vary="color">Vary colour</button>
+        <button class="btn" type="button" data-vary="size">Vary size</button>
+      </div>
+    </div>
+    <p class="muted" style="font-size:14px;max-width:80ch">Each row holds the other two attributes fixed and changes one. In a compositional language one token position changes along the row and the others stay put. When one word covers several objects, the language ignores that attribute. Click a message in either grid to choose another object.</p>
+    <div class="pairs" id="pairs"></div>
+  </section>
+
+  <section class="guide" id="guide" hidden>
+    <div><b>Chips are tokens</b><span class="tokens" id="tokenlegend"></span><span class="muted">A blank grey chip is silence. Chip colours stand for sounds, not for the object's colour.</span></div>
+    <div><b>Grid</b><span class="muted">Rows are shapes, columns are colours, and the three lines in a cell are small, medium and large. A compositional code shows up as stripes: the same chip in the same place across a row, down a column, or on the same line of every cell.</span></div>
+    <div><b>Outlines</b><span class="muted">Dashed: an object held out from training. The agents never played with it, so its message is a guess. Dark ring: the message changed in the last 50 steps.</span></div>
+    <div><b>Chart</b><span class="muted">Topographic similarity (how well message distance tracks object distance) and accuracy on held-out objects. Faint ticks mark a new generation in iterated runs.</span></div>
+  </section>
+
+  <section id="results" hidden style="display:grid;gap:10px">
+    <h2>All seeds, end of training</h2>
+    <p class="muted" style="font-size:14px">Mean over seeds, with the standard deviation in small type. Held-out accuracy is the 4-candidate game on objects never trained on, with random distractors or with minimal-pair distractors that differ in one attribute. Chance is 0.25.</p>
+    <div class="tablewrap"><table id="table"></table></div>
+  </section>
+</div>
+
+<script>
+(() => {
+  const $ = (s) => document.querySelector(s);
+  const fmt = (n) => n.toLocaleString("en-US");
+  const store = { get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+                  set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
+  let D, msgTokens, state, panels = [], timer = null, speed = "slow";
+
+  // ---------------------------------------------------------------- token colours
+  const css = getComputedStyle(document.documentElement);
+  function tokenStyle(tok, i) {
+    if (tok === "_") return { bg: "var(--silence)", fg: "transparent", label: "" };
+    const hex = css.getPropertyValue(`--t${i}`).trim() || "#888888";
+    const [r, g, b] = [1, 3, 5].map((k) => parseInt(hex.slice(k, k + 2), 16) / 255);
+    const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    return { bg: `var(--t${i})`, fg: lum < 0.55 ? "#fcfcfb" : "#121210", label: tok };
+  }
+  let TOK = {};
+
+  // ---------------------------------------------------------------- object icon
+  function icon(i, size = 22) {
+    const [sz, col, shp] = D.objects[i].split(" ");
+    const r = { small: 0.58, medium: 0.78, large: 1 }[sz] * size / 2;
+    const c = size / 2, fill = `var(--obj-${col})`;
+    let el;
+    if (shp === "circle") el = `<circle cx="${c}" cy="${c}" r="${r}"/>`;
+    else if (shp === "square") el = `<rect x="${c - r * .85}" y="${c - r * .85}" width="${r * 1.7}" height="${r * 1.7}" rx="1"/>`;
+    else if (shp === "triangle") el = `<polygon points="${c},${c - r} ${c + r * .95},${c + r * .75} ${c - r * .95},${c + r * .75}"/>`;
+    else { const p = []; for (let k = 0; k < 10; k++) { const a = -Math.PI / 2 + k * Math.PI / 5, rr = k % 2 ? r * .45 : r;
+      p.push(`${(c + rr * Math.cos(a)).toFixed(1)},${(c + rr * Math.sin(a)).toFixed(1)}`); } el = `<polygon points="${p.join(" ")}"/>`; }
+    return `<svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" aria-hidden="true" style="fill:${fill};stroke:var(--fg);stroke-width:1">${el}</svg>`;
+  }
+  function chips(msgIdx) {
+    return msgTokens[msgIdx].map((t) => { const s = TOK[t];
+      return `<span class="chip" style="background:${s.bg};color:${s.fg}">${s.label}</span>`; }).join("");
+  }
+
+  // ---------------------------------------------------------------- audio
+  let ctx = null; const buffers = {}; const loadingAudio = {};
+  async function sprite(kind) {
+    if (buffers[kind]) return buffers[kind];
+    if (!loadingAudio[kind]) loadingAudio[kind] = (async () => {
+      const res = await fetch(`data/${D.audio[kind].file}`);
+      if (!res.ok) throw new Error(`could not load ${D.audio[kind].file}`);
+      buffers[kind] = await ctx.decodeAudioData(await res.arrayBuffer());
+      return buffers[kind];
+    })();
+    return loadingAudio[kind];
+  }
+  let seqToken = 0;
+  async function playSequence(items) {
+    // items: [{msg, onStart, onEnd}]
+    const my = ++seqToken;
+    try {
+      ctx = ctx || new (window.AudioContext || window.webkitAudioContext)();
+      if (ctx.state === "suspended") await ctx.resume();
+      if (!buffers[speed]) setNote("Loading sound…");
+      const buf = await sprite(speed);
+      setNote(state.noteText || "");
+      const a = D.audio[speed];
+      const gap = 0.35, len = a.dur + 0.08;
+      let t = ctx.currentTime + 0.05;
+      items.forEach((it, k) => {
+        if (my !== seqToken) return;
+        const src = ctx.createBufferSource();
+        src.buffer = buf; src.connect(ctx.destination);
+        src.start(t, Math.max(0, a.lead + it.msg * a.slot - 0.02), len);
+        const delay = (t - ctx.currentTime) * 1000;
+        setTimeout(() => { if (my === seqToken) it.onStart && it.onStart(); }, delay);
+        setTimeout(() => { it.onEnd && it.onEnd(); }, delay + len * 1000);
+        t += len + gap;
+      });
+    } catch (e) { setNote(`Sound could not play: ${e.message}. Try clicking again.`); }
+  }
+  function clearPlaying() { document.querySelectorAll(".playing").forEach((e) => e.classList.remove("playing")); }
+
+  // ---------------------------------------------------------------- data helpers
+  function runFor(cond, seed) {
+    const runs = D.conditions[cond].runs;
+    if (runs[seed]) return { run: runs[seed], exact: true };
+    const s = Object.keys(runs).sort((a, b) => a - b)[0];
+    return { run: runs[s], exact: false, used: s };
+  }
+  function snapIndex(R, step) {
+    let lo = 0, hi = R.steps.length - 1;
+    if (step >= R.steps[hi]) return hi;
+    while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (R.steps[mid] <= step) lo = mid; else hi = mid - 1; }
+    return lo;
+  }
+  function objWith(base, attrIdx, v) {
+    const m = D.meanings[base].slice(); m[attrIdx] = v;
+    return D.meanings.findIndex((x) => x.every((y, k) => y === m[k]));
+  }
+
+  // ---------------------------------------------------------------- panel
+  function buildPanel(side, cond, seed) {
+    const pick = runFor(cond, seed), R = D.runs[pick.run], C = D.conditions[cond];
+    const attrs = Object.entries(D.attributes);
+    const [rows, cols, sizes] = [attrs[0][1], attrs[1][1], attrs[2][1]];
+    const held = new Set(R.test_ids);
+    const el = document.createElement("article");
+    el.className = "panel";
+    let g = `<div class="lex" role="grid" aria-label="${C.label} lexicon"><span></span>` +
+      cols.map((c) => `<span class="colh">${c}</span>`).join("");
+    rows.forEach((rn, r) => {
+      g += `<span class="rowh">${rn}</span>`;
+      cols.forEach((_, c) => {
+        g += `<div class="cell">`;
+        sizes.forEach((sn, s) => {
+          const i = D.meanings.findIndex((m) => m[0] === r && m[1] === c && m[2] === s);
+          g += `<button type="button" class="line${held.has(i) ? " held" : ""}" data-obj="${i}" aria-label="${D.objects[i]}${held.has(i) ? " (held out)" : ""}"><span class="sz">${sn[0]}</span><span class="msg" style="display:flex;gap:3px"></span></button>`;
+        });
+        g += `</div>`;
+      });
+    });
+    g += `</div>`;
+    el.innerHTML = `
+      <div class="panel-head">
+        <h2>${C.label} <span class="muted mono" style="font-size:14px;font-weight:500">seed ${pick.exact ? seed : pick.used}</span></h2>
+        <p class="desc">${C.description}</p>
+        <div class="stats"></div>
+      </div>
+      <div class="gridwrap">${g}</div>
+      <div>${chartSVG(R)}
+        <div class="legend"><span><i style="background:var(--t0)"></i>topographic similarity</span><span><i style="background:var(--t1)"></i>held-out accuracy</span>${R.generations.length ? `<span><i style="background:var(--line);height:9px;width:2px"></i>new generation</span>` : ""}</div>
+      </div>`;
+    const lines = {};
+    el.querySelectorAll(".line").forEach((b) => { lines[+b.dataset.obj] = b; });
+    el.addEventListener("click", (e) => {
+      const b = e.target.closest(".line"); if (!b) return;
+      const i = +b.dataset.obj; select(i);
+      const msg = R.messages[snapIndex(R, state.step)][i];
+      clearPlaying();
+      playSequence([{ msg, onStart: () => b.classList.add("playing"), onEnd: () => b.classList.remove("playing") }]);
+    });
+    return { side, cond, R, el, lines, stats: el.querySelector(".stats"), cursor: el.querySelector(".cursor"),
+             exact: pick.exact, used: pick.used, label: C.label, last: -1 };
+  }
+
+  function chartSVG(R) {
+    const W = 560, H = 120, L = 30, Rt = 10, T = 8, B = 22, maxS = state.maxStep;
+    const x = (s) => L + (W - L - Rt) * s / maxS, y = (v) => T + (H - T - B) * (1 - v);
+    let s = `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Topographic similarity and held-out accuracy over training">`;
+    [0, 0.5, 1].forEach((v) => { s += `<line x1="${L}" x2="${W - Rt}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)" stroke-width="1"/><text x="${L - 6}" y="${y(v) + 3.5}" text-anchor="end">${v}</text>`; });
+    const ticks = maxS > 6000 ? [0, 2500, 5000, 7500, 10000] : [0, 1000, 2000, 3000, 4000, 5000];
+    ticks.filter((t) => t <= maxS).forEach((t) => { s += `<text x="${x(t)}" y="${H - 6}" text-anchor="middle">${fmt(t)}</text>`; });
+    R.generations.forEach(([st]) => { s += `<line x1="${x(st)}" x2="${x(st)}" y1="${T}" y2="${H - B}" stroke="var(--line)" stroke-width="1.5"/>`; });
+    const ts = R.steps.map((st, k) => R.topsim[k] == null ? null : `${x(st).toFixed(1)},${y(R.topsim[k]).toFixed(1)}`).filter(Boolean);
+    s += `<polyline points="${ts.join(" ")}" fill="none" stroke="var(--t0)" stroke-width="2" stroke-linejoin="round"/>`;
+    const ev = R.evals.filter((e) => e[2] != null);
+    s += `<polyline points="${ev.map((e) => `${x(e[0]).toFixed(1)},${y(e[2]).toFixed(1)}`).join(" ")}" fill="none" stroke="var(--t1)" stroke-width="2" stroke-linejoin="round"/>`;
+    ev.forEach((e) => { s += `<circle cx="${x(e[0])}" cy="${y(e[2])}" r="2.6" fill="var(--t1)"/>`; });
+    if (R.steps.at(-1) < maxS) s += `<rect x="${x(R.steps.at(-1))}" y="${T}" width="${x(maxS) - x(R.steps.at(-1))}" height="${H - T - B}" fill="var(--line)" opacity=".35"/>`;
+    s += `<line class="cursor" x1="${L}" x2="${L}" y1="${T - 2}" y2="${H - B}" stroke="var(--fg)" stroke-width="1.5"/>`;
+    return s + `</svg>`;
+  }
+
+  function drawPanel(P) {
+    const R = P.R, k = snapIndex(R, state.step);
+    const msgs = R.messages[k], prev = k > 0 ? R.messages[k - 1] : msgs;
+    if (k !== P.last) {
+      for (const [i, b] of Object.entries(P.lines)) {
+        b.querySelector(".msg").innerHTML = chips(msgs[i]);
+        b.classList.toggle("changed", prev[i] !== msgs[i]);
+      }
+      P.last = k;
+    }
+    const st = R.steps[k], ev = R.evals.filter((e) => e[0] <= st && e[2] != null).at(-1);
+    const pills = [`step ${fmt(st)}`];
+    if (R.generations.length) pills.push(`generation ${R.generation[k]}`);
+    pills.push(`${R.distinct[k]} distinct words`);
+    if (ev) pills.push(`held-out acc. ${ev[2].toFixed(2)}`);
+    P.stats.innerHTML = pills.map((p) => `<span class="pill">${p}</span>`).join("") +
+      (state.step > R.steps.at(-1) ? `<span class="pill done">training finished</span>` : "");
+    const W = 560, L = 30, Rt = 10;
+    const cx = L + (W - L - Rt) * st / state.maxStep;
+    P.cursor.setAttribute("x1", cx); P.cursor.setAttribute("x2", cx);
+  }
+
+  // ---------------------------------------------------------------- selection / pairs
+  function select(i) {
+    state.obj = i;
+    panels.forEach((P) => Object.entries(P.lines).forEach(([j, b]) => b.classList.toggle("sel", +j === i)));
+    $("#objname").innerHTML = `${icon(i, 26)}<span>${D.objects[i]}</span>${panels[0].R.test_ids.includes(i) ? `<span class="pill">held out</span>` : ""}`;
+    drawPairs();
+  }
+
+  function varyIds(attr) {
+    if (!attr) return [state.obj];
+    const a = Object.keys(D.attributes).indexOf(attr);
+    return D.attributes[attr].map((_, v) => objWith(state.obj, a, v));
+  }
+  function drawPairs() {
+    const attr = state.vary;
+    const ids = varyIds(attr);
+    $("#pairs").innerHTML = panels.map((P, p) => {
+      const R = P.R, msgs = R.messages[snapIndex(R, state.step)];
+      const held = new Set(R.test_ids);
+      const distinct = new Set(ids.map((i) => msgs[i])).size;
+      const verdict = !attr ? "" : distinct === 1 ? `One word for every ${attr}: this language ignores ${attr} here.`
+        : `${distinct} different words for ${ids.length} ${attr === "size" ? "sizes" : attr === "color" ? "colours" : "shapes"}. ${changedPositions(ids.map((i) => msgs[i]))}`;
+      return `<div class="pairbox"><h3>${P.label}</h3><div class="seq">${ids.map((i, k) =>
+        `<button type="button" class="seqitem${held.has(i) ? " held" : ""}" data-p="${p}" data-k="${k}" aria-label="${D.objects[i]}">${icon(i, 22)}<span style="display:flex;gap:3px">${chips(msgs[i])}</span><small>${attr ? D.objects[i].split(" ")[Object.keys(D.attributes).length - 1 - Object.keys(D.attributes).indexOf(attr)] : D.objects[i]}</small></button>`).join("")}
+        </div><p class="verdict">${verdict}</p></div>`;
+    }).join("");
+  }
+  function changedPositions(list) {
+    const L = msgTokens[list[0]].length, pos = [];
+    for (let j = 0; j < L; j++) if (new Set(list.map((m) => msgTokens[m][j])).size > 1) pos.push(j + 1);
+    if (!pos.length) return "";
+    return pos.length === 1 ? `Only position ${pos[0]} changes.` : `Positions ${pos.join(" and ")} change.`;
+  }
+  function playPairs(attr) {
+    state.vary = attr; drawPairs(); clearPlaying();
+    const ids = varyIds(attr), items = [];
+    panels.forEach((P, p) => {
+      const msgs = P.R.messages[snapIndex(P.R, state.step)];
+      ids.forEach((i, k) => {
+        const tile = () => document.querySelector(`.seqitem[data-p="${p}"][data-k="${k}"]`);
+        items.push({ msg: msgs[i], onStart: () => { tile()?.classList.add("playing"); P.lines[i].classList.add("playing"); },
+                     onEnd: () => { tile()?.classList.remove("playing"); P.lines[i].classList.remove("playing"); } });
+      });
+    });
+    playSequence(items);
+  }
+
+  // ---------------------------------------------------------------- state & controls
+  function setNote(t) { $("#note").textContent = t; }
+  function rebuild() {
+    $("#panels").innerHTML = "";
+    panels = [buildPanel("A", state.condA, state.seed), buildPanel("B", state.condB, state.seed)];
+    panels.forEach((P) => $("#panels").appendChild(P.el));
+    const notes = panels.filter((P) => !P.exact).map((P) => `${P.label} has no seed ${state.seed}; showing seed ${P.used}.`);
+    if (state.seed === "8" && state.condA === "split" && state.condB === "iterated_extended")
+      notes.push("Seed 8 is the clearest contrast between these two. Try other seeds for typical cases.");
+    state.noteText = notes.join(" ");
+    setNote(state.noteText);
+    draw(); select(state.obj);
+  }
+  function draw() {
+    $("#steplabel").textContent = fmt(state.step);
+    $("#step").value = state.step;
+    panels.forEach(drawPanel);
+    drawPairs();
+  }
+  function seedsUnion() {
+    const s = new Set();
+    Object.values(D.conditions).forEach((c) => Object.keys(c.runs).forEach((k) => s.add(k)));
+    return [...s].sort((a, b) => a - b);
+  }
+  function setMaxStep() {
+    state.maxStep = Math.max(...[state.condA, state.condB].map((c) => D.runs[runFor(c, state.seed).run].steps.at(-1)));
+    $("#step").max = state.maxStep;
+    if (state.step > state.maxStep) state.step = state.maxStep;
+  }
+  function stop() { clearInterval(timer); timer = null; $("#play").textContent = "Play"; }
+  function play() {
+    if (state.step >= state.maxStep) state.step = 0;
+    $("#play").textContent = "Pause";
+    timer = setInterval(() => {
+      state.step = Math.min(state.step + 50, state.maxStep);
+      draw();
+      if (state.step >= state.maxStep) stop();
+    }, 110);
+  }
+
+  function results() {
+    const cols = [["test_acc_standard", "Held-out"], ["test_acc_minimal", "Held-out, minimal pairs"],
+                  ["acc_standard", "Training objects"], ["topsim_symbolic", "Topsim"], ["posdis", "Posdis"], ["distinct_msgs", "Distinct words"]];
+    let h = `<thead><tr><th>Condition</th><th>Seeds</th>${cols.map((c) => `<th>${c[1]}</th>`).join("")}</tr></thead><tbody>`;
+    for (const [cond, C] of Object.entries(D.conditions)) {
+      const fin = Object.values(C.runs).map((r) => D.runs[r].final).filter(Boolean);
+      if (!fin.length) continue;
+      h += `<tr class="${cond === "ceiling" ? "control" : ""}"><td>${C.label}</td><td class="mono">${fin.length}</td>` + cols.map(([k]) => {
+        const v = fin.map((f) => f[k]).filter((x) => x != null);
+        const m = v.reduce((a, b) => a + b, 0) / v.length;
+        const sd = Math.sqrt(v.reduce((a, b) => a + (b - m) ** 2, 0) / Math.max(1, v.length - 1));
+        const dig = k === "distinct_msgs" ? 1 : 2;
+        return `<td class="mono">${m.toFixed(dig)} <span class="sd">±${sd.toFixed(dig)}</span></td>`;
+      }).join("") + `</tr>`;
+    }
+    $("#table").innerHTML = h + `</tbody>`;
+  }
+
+  async function init() {
+    try {
+      const res = await fetch("data/data.json");
+      if (!res.ok) throw new Error(res.status);
+      D = await res.json();
+    } catch (e) {
+      $("#loading").textContent = "The language data didn't load. Reload the page to try again."; return;
+    }
+    msgTokens = D.messages.map((m) => m.split("-"));
+    let k = 0; D.tokens.forEach((t) => { TOK[t] = tokenStyle(t, t === "_" ? -1 : k); if (t !== "_") k++; });
+    $("#tokenlegend").innerHTML = D.tokens.map((t) => `<span class="chip" style="background:${TOK[t].bg};color:${TOK[t].fg}" title="${t === "_" ? "silence" : t}">${TOK[t].label}</span>`).join("");
+
+    const conds = Object.keys(D.conditions);
+    const opt = (c) => `<option value="${c}">${D.conditions[c].label}</option>`;
+    $("#condA").innerHTML = conds.map(opt).join(""); $("#condB").innerHTML = conds.map(opt).join("");
+    $("#seed").innerHTML = seedsUnion().map((s) => `<option value="${s}">${s}</option>`).join("");
+    const saved = (k, d, ok) => { const v = store.get(k); return v && ok(v) ? v : d; };
+    state = {
+      condA: saved("ise.condA", conds.includes("split") ? "split" : conds[0], (v) => conds.includes(v)),
+      condB: saved("ise.condB", conds.includes("iterated_extended") ? "iterated_extended" : conds.at(-1), (v) => conds.includes(v)),
+      seed: saved("ise.seed", seedsUnion().includes("8") ? "8" : seedsUnion()[0], (v) => seedsUnion().includes(v)),
+      obj: D.objects.indexOf("medium red circle"), vary: "color", step: 0, maxStep: 10000,
+    };
+    $("#condA").value = state.condA; $("#condB").value = state.condB; $("#seed").value = state.seed;
+    setMaxStep(); state.step = state.maxStep;
+
+    $("#condA").addEventListener("change", (e) => { state.condA = e.target.value; store.set("ise.condA", state.condA); setMaxStep(); rebuild(); });
+    $("#condB").addEventListener("change", (e) => { state.condB = e.target.value; store.set("ise.condB", state.condB); setMaxStep(); rebuild(); });
+    $("#seed").addEventListener("change", (e) => { state.seed = e.target.value; store.set("ise.seed", state.seed); setMaxStep(); rebuild(); });
+    $("#step").addEventListener("input", (e) => { stop(); state.step = +e.target.value; draw(); });
+    $("#play").addEventListener("click", () => (timer ? stop() : play()));
+    const setSpeed = (s) => { speed = s; $("#spdSlow").setAttribute("aria-pressed", s === "slow"); $("#spdNormal").setAttribute("aria-pressed", s === "normal"); };
+    $("#spdSlow").addEventListener("click", () => setSpeed("slow"));
+    $("#spdNormal").addEventListener("click", () => setSpeed("normal"));
+    document.querySelectorAll("[data-vary]").forEach((b) => b.addEventListener("click", () => playPairs(b.dataset.vary || null)));
+    $("#pairs").addEventListener("click", (e) => {
+      const t = e.target.closest(".seqitem"); if (!t) return;
+      const P = panels[+t.dataset.p], i = varyIds(state.vary)[+t.dataset.k];
+      clearPlaying();
+      playSequence([{ msg: P.R.messages[snapIndex(P.R, state.step)][i], onStart: () => t.classList.add("playing"), onEnd: () => t.classList.remove("playing") }]);
+    });
+
+    $("#loading").hidden = true;
+    ["#panels", "#listen", "#guide", "#results"].forEach((s) => { $(s).hidden = false; });
+    rebuild(); results();
+  }
+  init();
+})();
+</script>

@@ -19,11 +19,11 @@ import wave
 from pathlib import Path
 
 import numpy as np
-from manim import (BOLD, DOWN, LEFT, ORIGIN, RIGHT, UL, UP, Arrow, Circle,
+from manim import (BOLD, DL, PI, AnimationGroup, linear, DOWN, LEFT, ORIGIN, RIGHT, UL, UP, Arrow, Circle,
                    Create, DashedLine, DashedVMobject, FadeIn, GrowFromEdge, FadeOut, ImageMobject, Indicate, LaggedStart,
                    Line, MathTex, Rectangle, RoundedRectangle, Square, Star,
                    SurroundingRectangle, Text, Transform, Triangle, VGroup, Write, config)
-from manim_slides import Slide
+from manim_slides import Slide as _Slide
 from PIL import Image
 
 ASSETS = Path(__file__).resolve().parent / "assets"
@@ -48,6 +48,16 @@ Image.fromarray = _fromarray_compat
 
 # ---------------------------------------------------------------------------- style
 # Same palette as the figures (src/invented_speech_project/analyze.py).
+class Slide(_Slide):
+    """manim-slides ends each clip one frame before the last animation finishes, so a box
+    being drawn shows with a gap. Holding a few frames before every pause fixes that."""
+    HOLD = 0.15
+
+    def next_slide(self, *args, **kwargs):
+        self.wait(self.HOLD)
+        super().next_slide(*args, **kwargs)
+
+
 SERIES = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#6250d6", "#e34948"]
 INK, INK2, GRID, SURFACE = "#0b0b0b", "#52514e", "#e4e3df", "#fcfcfb"
 SILENCE = "#b9b8b2"
@@ -201,7 +211,7 @@ class Title(Slide):
 class TheGame(Slide):
     """Speaker sees a target, emits three tokens, the synthesizer turns them into sound, the
     listener hears it and picks among four candidates."""
-    TARGET = "medium red circle"
+    TARGET = "medium red square"
 
     def construct(self):
         lang = language("iterated_extended")
@@ -523,14 +533,14 @@ HANDOVER_SCALE = 1.0  # and on IteratedLearning
 
 class LanguageGrows(Slide):
     """Both languages over training, side by side, at keyframes."""
-    LEFT_COND, RIGHT_COND = "split", "iterated_extended"
+    LEFT_COND, RIGHT_COND = "split_long", "iterated_extended"
     KEYFRAMES = [0, 100, 250, 500, 1000, 2000, 3000, 5000, 7500, 10000]
     SECONDS_PER_KEYFRAME = 0.9
 
     def construct(self):
         self.add(heading("A language develops"))
         langs = [language(self.LEFT_COND), language(self.RIGHT_COND)]
-        titles = ["baseline", "iterated learning"]
+        titles = ["baseline (10,000 steps)", "iterated learning"]
         grids, labels, steps = [], [], []
         for k, (lang, name) in enumerate(zip(langs, titles)):
             g = LexiconGrid(lang, snapshot_at(lang, 0)["messages"]).scale(GROW_SCALE)
@@ -613,7 +623,7 @@ class IteratedLearning(Slide):
 class HearTheDifference(Slide):
     """Minimal pairs: the same object in four colours, in each language. Audio comes from
     assets/audio (prepare_assets.py renders it slower than training so people can hear it)."""
-    BASE = "medium red circle"
+    BASE = "medium red square"
     VARY = "color"
     CONDS = [("split", "baseline"), ("iterated_extended", "iterated learning"),
              ("ceiling", "designed language")]
@@ -733,6 +743,74 @@ class Lessons(Slide):
             self.next_slide()
 
 
+class ThankYou(Slide):
+    """The send-off: the formant synthesizer says "thank you" (keyframes hand-set in
+    prepare_assets.thank_you, with sounds the agents never had), the spectrogram is drawn
+    in time with the sound, then token-chip confetti."""
+    # where each sound sits in the utterance, in seconds (prepare_assets.thank_you x 1.15)
+    SOUNDS = [("th", 0.10), ("a", 0.30), ("ng", 0.48), ("k", 0.62), ("y", 0.74), ("u", 1.10)]
+
+    def construct(self):
+        colors = token_color_map(language("iterated_extended")["tokens"])
+        wav, png = ASSETS / "audio" / "_thanks.wav", ASSETS / "spectrograms" / "_thanks.png"
+        dur = wav_seconds(wav)
+
+        speaker = labeled_box("speaker", 1.8).move_to(LEFT * 5.4 + UP * 1.2)
+        listener = labeled_box("you", 1.8).move_to(RIGHT * 5.4 + UP * 1.2)
+        spec = ImageMobject(str(png)).set(width=6.6).move_to(UP * 1.2)
+        a1 = Arrow(speaker.get_right(), spec.get_left(), buff=0.12, color=INK2)
+        a2 = Arrow(spec.get_right(), listener.get_left(), buff=0.12, color=INK2)
+        cover = Rectangle(width=spec.width + 0.06, height=spec.height + 0.06)
+        cover.set_fill(SURFACE, 1).set_stroke(width=0).move_to(spec)
+        head = Line(spec.get_corner(UL), spec.get_corner(DL), color=SERIES[1], stroke_width=4)
+        self.play(Create(speaker), Create(listener), Create(a1), Create(a2))
+        self.add(spec, cover, head)
+        self.next_slide()
+
+        # the sound, with the spectrogram drawn under a moving playhead
+        self.add_sound(str(wav))
+        self.play(cover.animate.stretch_to_fit_width(0.01).align_to(spec, RIGHT),
+                  head.animate.move_to([spec.get_right()[0], head.get_center()[1], 0]),
+                  run_time=dur, rate_func=linear)
+        self.remove(cover)
+        x0 = spec.get_left()[0]
+        labels = VGroup(*[T(s, 18, INK2).move_to([x0 + t / dur * spec.width,
+                                                  spec.get_bottom()[1] - 0.25, 0])
+                          for s, t in self.SOUNDS])
+        self.play(FadeOut(head), LaggedStart(*[FadeIn(l, shift=UP * 0.1) for l in labels],
+                                             lag_ratio=0.12),
+                  listener[0].animate.set_stroke(GOOD, 3), run_time=0.9)
+        self.next_slide()
+
+        # thank you + confetti
+        title = T("Thank you!", 64, weight=BOLD).move_to(DOWN * 1.35)
+        rng = np.random.default_rng(3)
+        toks = [t for t in colors if t != "_"]
+        confetti = VGroup()
+        targets = []
+        for _ in range(44):
+            c = chip(str(rng.choice(toks)), colors, 0.42, 0.32).move_to(title)
+            c.scale(0.4).set_opacity(0)
+            ang = rng.uniform(0, 2 * PI)
+            r = rng.uniform(2.0, 6.5)
+            targets.append(([r * np.cos(ang), -1.35 + 0.6 * r * np.sin(ang), 0],
+                            rng.uniform(-PI, PI)))
+            confetti.add(c)
+        self.add(confetti)
+        burst = [c.animate.move_to(tgt).rotate(rot).scale(2.5).set_opacity(1)
+                 for c, (tgt, rot) in zip(confetti, targets)]
+        self.play(Write(title), LaggedStart(*burst, lag_ratio=0.02), run_time=1.4)
+        fall = [c.animate.shift(DOWN * rng.uniform(2.5, 4.5)).rotate(rng.uniform(-PI, PI))
+                .set_opacity(0) for c in confetti]
+        q = T("Questions?", 32, INK2).next_to(title, DOWN, buff=0.4)
+        foot = T("Said by our formant synthesizer, using four sounds the agents never had: "
+                 "th, ng, k, y.", 15, INK2).to_edge(DOWN, buff=0.25)
+        self.play(LaggedStart(*fall, lag_ratio=0.015), FadeIn(q, shift=UP * 0.2), FadeIn(foot),
+                  run_time=1.6)
+        self.remove(confetti)
+        self.next_slide()
+
+
 # Talk order (used by the commands in README.md).
 SCENES = ["Title", "TheGame", "WhyRL", "TheGoal", "SameReward", "RewardAttempts",
-          "IteratedLearning", "LanguageGrows", "HearTheDifference", "Lessons"]
+          "IteratedLearning", "LanguageGrows", "HearTheDifference", "Lessons", "ThankYou"]

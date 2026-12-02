@@ -46,7 +46,7 @@ CONDITIONS = {"split": "baseline (0/1 reward)", "logprob": "log-prob reward",
               "iterated_extended": "iterated, 19 generations",
               "ceiling": "designed language"}
 # Runs the slides animate (condition -> seed is set by --seed).
-SHOWCASE = ["split", "iterated_extended", "ceiling"]
+SHOWCASE = ["split", "split_long", "iterated_extended", "ceiling"]
 SLOW = 1.6          # token duration multiplier for the audio people hear in the talk
 
 
@@ -99,6 +99,59 @@ def spectrogram_png(key: str, path: Path, seg_dur: float, fs: int):
     plt.close(fig)
 
 
+def thank_you(fs: int = 16000, stretch: float = 1.15) -> np.ndarray:
+    """ "Thank you" (th-a-ng-k-y-u) from the same formant synthesizer, as hand-set keyframes.
+    It uses sounds the agents never had (th, ng, k, y). Each entry is (time, changes); values
+    are held until changed, and two entries at the same time make an abrupt change."""
+    from invented_speech_project.audio import FormantSynthesizer
+    K = [
+        (0.00, dict(AV=0, AH=0, AF=0, FF=6500, BF=4000, F0=150, F1=500, F2=1500, F3=2500,
+                    B1=80, B2=90)),
+        (0.03, dict(AF=0.0035)),                                    # th: weak, flat hiss
+        (0.13, dict(F1=400)),
+        (0.15, dict(AF=0, F1=600, F2=1650)),
+        (0.18, dict(AV=0.6, F1=720, F2=1720, F0=155)),             # a, as in "cat"
+        (0.33, dict(F1=700, F2=1750, F0=145)),
+        (0.38, dict(AV=0.35, F1=280, F2=2050, F3=2300, B1=160, B2=200)),   # ng
+        (0.46, dict(AV=0.3, F0=135)),
+        (0.48, dict(AV=0)),                                         # k: closure,
+        (0.54, dict(FF=2600, BF=900, B1=80, B2=90)),
+        (0.54, dict(AF=0.015)),                                     # burst,
+        (0.555, dict()),
+        (0.56, dict(AF=0, AH=0.9, F1=400, F2=2200, F3=2900)),      # aspiration
+        (0.61, dict()),
+        (0.62, dict(AH=0, AV=0.3, F1=280, F2=2300, F3=3000, F0=150)),     # y
+        (0.66, dict(AV=1.0, F0=175)),
+        (0.84, dict(AV=1.15, F1=300, F2=870, F3=2240, F0=150)),    # glide into u
+        (1.02, dict(AV=1.1, F0=105)),
+        (1.12, dict(AV=0, F0=95)),
+        (1.20, dict()),
+    ]
+    cur, rows = {}, []
+    for time, change in K:
+        cur.update(change)
+        rows.append((time * stretch, dict(cur)))
+    keyframes = {"times": [time for time, _ in rows]}
+    for name in rows[0][1]:
+        keyframes[name] = [r[name] for _, r in rows]
+    return FormantSynthesizer(fs=fs).synthesize(keyframes).astype(np.float32)
+
+
+def thank_you_assets(fs: int = 16000):
+    y = thank_you(fs) * 0.9
+    write_wav(ASSETS / "audio" / "_thanks.wav", y, fs)
+    f, t, S = spectrogram(y, fs=fs, nperseg=256, noverlap=224)
+    db = 10 * np.log10(S + 1e-12)
+    fig, ax = plt.subplots(figsize=(8, 2.2))
+    ax.pcolormesh(t, f, db, cmap=BLUES, shading="auto", vmin=db.max() - 60, vmax=db.max())
+    ax.set_xlim(0, len(y) / fs)
+    ax.set_ylim(0, 6000)
+    ax.axis("off")
+    fig.subplots_adjust(0, 0, 1, 1)
+    fig.savefig(ASSETS / "spectrograms" / "_thanks.png", dpi=150, transparent=True)
+    plt.close(fig)
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     p.add_argument("--seed", type=int, default=8, help="seed of the showcased runs")
@@ -146,6 +199,9 @@ def main():
         if not dest.exists():
             spectrogram_png(k, dest, any_lang["seg_dur"] * SLOW, any_lang["fs"])
     print(f"spectrograms in {(ASSETS / 'spectrograms').relative_to(ROOT)}")
+
+    thank_you_assets(any_lang["fs"])
+    print("wrote the thank-you sound and spectrogram (_thanks.wav / _thanks.png)")
 
 
 if __name__ == "__main__":

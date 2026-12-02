@@ -71,15 +71,15 @@ uv run python presentation/prepare_assets.py --seed 8
 uv run manim-slides render -ql presentation/slides.py TheGame
 
 # (b2) after rendering TheGame or HearTheDifference, put their sound back into the slide clips
-uv run python presentation/add_audio.py TheGame HearTheDifference
+uv run python presentation/add_audio.py TheGame HearTheDifference ThankYou
 
 # (c) present (reads the rendered slides from ./slides/). On GNOME use the launcher, which
 #     works around a Qt crash: presentation/present.sh  (all scenes, or pass scene names)
-uv run manim-slides present Title TheGame WhyRL TheGoal SameReward RewardAttempts IteratedLearning LanguageGrows HearTheDifference Lessons
+uv run manim-slides present Title TheGame WhyRL TheGoal SameReward RewardAttempts IteratedLearning LanguageGrows HearTheDifference Lessons ThankYou
 
 # (d) final render before the talk: 1080p (-qh) or 4K (-qk)
-uv run manim-slides render -qh presentation/slides.py Title TheGame WhyRL TheGoal SameReward RewardAttempts IteratedLearning LanguageGrows HearTheDifference Lessons
-uv run python presentation/add_audio.py TheGame HearTheDifference
+uv run manim-slides render -qh presentation/slides.py Title TheGame WhyRL TheGoal SameReward RewardAttempts IteratedLearning LanguageGrows HearTheDifference Lessons ThankYou
+uv run python presentation/add_audio.py TheGame HearTheDifference ThankYou
 ```
 
 While presenting: → / Space next, ← previous, F full screen, Q quit.
@@ -101,8 +101,8 @@ If PowerShell refuses to run the script (execution policy), use
 Backup formats, in case you can't run Python on the classroom computer:
 
 ```bash
-uv run manim-slides convert --to html Title TheGame WhyRL TheGoal SameReward RewardAttempts IteratedLearning LanguageGrows HearTheDifference Lessons talk.html
-uv run manim-slides convert --to pptx Title TheGame WhyRL TheGoal SameReward RewardAttempts IteratedLearning LanguageGrows HearTheDifference Lessons talk.pptx
+uv run manim-slides convert --to html Title TheGame WhyRL TheGoal SameReward RewardAttempts IteratedLearning LanguageGrows HearTheDifference Lessons ThankYou talk.html
+uv run manim-slides convert --to pptx Title TheGame WhyRL TheGoal SameReward RewardAttempts IteratedLearning LanguageGrows HearTheDifference Lessons ThankYou talk.pptx
 ```
 
 ## 3. Customising

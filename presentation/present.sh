@@ -10,6 +10,6 @@ export QT_QPA_PLATFORMTHEME=generic
 # they're informational, and playback is unaffected.
 export QT_LOGGING_RULES="${QT_LOGGING_RULES:-qt.multimedia*=false}"
 if [ "$#" -eq 0 ]; then
-  set -- Title TheGame WhyRL TheGoal SameReward RewardAttempts IteratedLearning LanguageGrows HearTheDifference Lessons
+  set -- Title TheGame WhyRL TheGoal SameReward RewardAttempts IteratedLearning LanguageGrows HearTheDifference Lessons ThankYou
 fi
 exec uv run manim-slides present "$@"

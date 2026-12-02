@@ -501,7 +501,7 @@ td .sd { color: var(--muted); font-size: 12px; }
       condA: saved("ise.condA", conds.includes("split") ? "split" : conds[0], (v) => conds.includes(v)),
       condB: saved("ise.condB", conds.includes("iterated_extended") ? "iterated_extended" : conds.at(-1), (v) => conds.includes(v)),
       seed: saved("ise.seed", seedsUnion().includes("8") ? "8" : seedsUnion()[0], (v) => seedsUnion().includes(v)),
-      obj: D.objects.indexOf("medium red circle"), vary: "color", step: 0, maxStep: 10000,
+      obj: D.objects.indexOf("medium red square"), vary: "color", step: 0, maxStep: 10000,
     };
     $("#condA").value = state.condA; $("#condB").value = state.condB; $("#seed").value = state.seed;
     setMaxStep(); state.step = state.maxStep;

@@ -35,6 +35,15 @@ CONDITIONS = {
                           "held out. 5,000 steps."),
     "split_long": ("Baseline, 10k steps", "The baseline trained as long as the 19-generation "
                                           "iterated runs (10,000 steps)."),
+    "logprob": ("Log-prob reward", "Same as the baseline, but the speaker is rewarded with the "
+                                   "listener's log-probability of the target, not 0/1."),
+    "explore": ("More exploration", "Baseline with 5x the entropy bonus, to keep the speaker "
+                                    "trying new messages."),
+    "resets": ("Listener resets", "The listener is re-initialised every 1,000 steps, so the "
+                                  "language has to be re-taught."),
+    "hard": ("Hard distractors", "Distractors usually differ from the target in one attribute "
+                                 "only."),
+    "bottleneck": ("4-token bottleneck", "Only 4 sounds (i, u, s, h) instead of 9."),
     "generalize": ("Blind-spot reward", "Extra listeners that never see some training objects "
                                         "also reward the speaker. 5,000 steps."),
     "iterated": ("Iterated, 4 generations", "A new speaker and listener every 1,000 steps; the "

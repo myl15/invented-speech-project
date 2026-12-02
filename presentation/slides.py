@@ -3,8 +3,9 @@
 See presentation/README.md for setup. From the project root:
 
     python presentation/prepare_assets.py
-    manim-slides render -ql presentation/slides.py Title TheGame LanguageGrows IteratedLearning HearTheDifference Results Takeaways
-    manim-slides present Title TheGame LanguageGrows IteratedLearning HearTheDifference Results Takeaways
+    manim-slides render -ql presentation/slides.py Title TheGame WhyRL TheGoal SameReward RewardAttempts IteratedLearning LanguageGrows HearTheDifference Lessons
+    python presentation/add_audio.py TheGame HearTheDifference
+    presentation/present.sh
 
 Each class is one section of the talk; self.next_slide() marks where a key press advances.
 The scenes read only presentation/assets/ (made by prepare_assets.py), so they re-render
@@ -19,7 +20,7 @@ from pathlib import Path
 
 import numpy as np
 from manim import (BOLD, DOWN, LEFT, ORIGIN, RIGHT, UL, UP, Arrow, Circle,
-                   Create, DashedLine, FadeIn, FadeOut, ImageMobject, Indicate, LaggedStart,
+                   Create, DashedLine, DashedVMobject, FadeIn, GrowFromEdge, FadeOut, ImageMobject, Indicate, LaggedStart,
                    Line, MathTex, Rectangle, RoundedRectangle, Square, Star,
                    SurroundingRectangle, Text, Transform, Triangle, VGroup, Write, config)
 from manim_slides import Slide
@@ -261,6 +262,244 @@ class TheGame(Slide):
         self.next_slide()
 
 
+def labeled_box(text: str, width: float = 2.1) -> VGroup:
+    b = RoundedRectangle(corner_radius=0.15, width=width, height=0.9).set_stroke(INK, 2)
+    return VGroup(b, T(text, 22).move_to(b))
+
+
+class WhyRL(Slide):
+    """The speaker can't be trained by backpropagation from the listener: its tokens are
+    discrete choices and the synthesizer is a black box. So it learns from a scalar reward."""
+
+    def construct(self):
+        self.add(heading("Why reinforcement learning?"))
+        lang = language("iterated_extended")
+        key = lang["snapshots"][-1]["messages"][obj_index(lang, TheGame.TARGET)]
+        spk, syn, lis = labeled_box("speaker"), labeled_box("synthesizer", 2.4), labeled_box("listener")
+        msg = message(key, token_color_map(lang["tokens"]), 0.45, 0.34)
+        row = VGroup(spk, msg, syn, lis).arrange(RIGHT, buff=0.75).move_to(UP * 1.7)
+        arrows = VGroup(*[Arrow(a.get_right(), b.get_left(), buff=0.1, color=INK2)
+                          for a, b in zip(row[:-1], row[1:])])
+        rew = T("reward r = 1 if it picks the target, else 0", 20, GOOD).next_to(lis, DOWN, buff=0.3)
+        rew.align_to(lis, RIGHT)
+        self.play(FadeIn(row), Create(arrows))
+        self.play(FadeIn(rew))
+        self.next_slide()
+
+        y = spk.get_bottom()[1] - 0.95
+        back = DashedLine([lis.get_center()[0], y, 0], [spk.get_center()[0], y, 0],
+                          color=BAD, stroke_width=3).add_tip(tip_length=0.2)
+        cx = syn.get_center()[0]
+        cross = VGroup(Line([cx - 0.22, y - 0.22, 0], [cx + 0.22, y + 0.22, 0]),
+                       Line([cx - 0.22, y + 0.22, 0], [cx + 0.22, y - 0.22, 0])).set_stroke(BAD, 6)
+        why = T("No gradient can flow back to the speaker: its tokens are discrete choices,\n"
+                "and the synthesizer is not differentiable.", 22).next_to(back, DOWN, buff=0.35)
+        self.play(Create(back), run_time=0.8)
+        self.play(Create(cross), FadeIn(why))
+        self.next_slide()
+
+        if shutil.which("latex"):
+            eq = MathTex(r"\nabla_\theta J \;=\; \mathbb{E}\big[\,(r-\bar r)\;"
+                         r"\nabla_\theta \log \pi_\theta(m \mid x)\,\big]", color=INK, font_size=44)
+        else:
+            eq = T("grad J = E[ (r - r_avg) * grad log pi(m | x) ]", 30)
+        eq.next_to(why, DOWN, buff=0.45)
+        plain = T("REINFORCE: make rewarded messages more likely and unrewarded ones less likely.\n"
+                  "The listener sees the right answer, so it trains normally (cross-entropy).",
+                  20, INK2).next_to(eq, DOWN, buff=0.3)
+        self.play(Write(eq))
+        self.play(FadeIn(plain))
+        self.next_slide()
+
+
+class TheGoal(Slide):
+    """Held-out objects, and why naming them needs a language built from parts."""
+
+    def construct(self):
+        self.add(heading("The goal: name objects never seen in training"))
+        lang = language("ceiling")      # its held-out set matches the example below
+        test = set(lang["test_ids"])
+        meanings = lang["meanings"]
+        cells, faded = [], []
+        for r in range(4):
+            for c in range(4):
+                ids = sorted([i for i, m in enumerate(meanings) if m[0] == r and m[1] == c],
+                             key=lambda i: meanings[i][2])
+                icons = VGroup(*[object_mob(lang, i).scale(0.5) for i in ids])
+                icons.arrange(RIGHT, buff=0.1, aligned_edge=DOWN)
+                for i, ic in zip(ids, icons):
+                    if i in test:
+                        ic.set_fill(opacity=0.12).set_stroke(opacity=0.35)
+                        faded.append(ic)
+                cells.append(icons)
+        grid = VGroup(*cells).arrange_in_grid(4, 4, buff=(0.5, 0.45)).move_to(LEFT * 3.3 + DOWN * 0.4)
+        boxes = VGroup(*[DashedVMobject(SurroundingRectangle(ic, buff=0.06, corner_radius=0.05)
+                                        .set_stroke(INK2, 1.5), num_dashes=14) for ic in faded])
+        n_test = len(test)
+        counts = T(f"{len(meanings) - n_test} objects to train on\n"
+                   f"{n_test} never seen in training (dashed)", 26).move_to(RIGHT * 3.6 + UP * 1.6)
+        self.play(FadeIn(grid))
+        self.play(Create(boxes), FadeIn(counts))
+        self.next_slide()
+
+        # A compositional language names a new object by reusing parts of known words.
+        ceil = language("ceiling")
+        cm = np.array(ceil["meanings"])
+        ctest, ctrain = set(ceil["test_ids"]), set(ceil["train_ids"])
+        final = ceil["snapshots"][-1]["messages"]
+        example = None
+        for j in sorted(ctest):
+            a = [i for i in ctrain if cm[i][0] == cm[j][0] and cm[i][2] == cm[j][2]]  # same shape
+            b = [i for i in ctrain if cm[i][1] == cm[j][1] and cm[i][2] == cm[j][2]]  # same colour
+            if a and b:
+                example = (a[0], b[0], j)
+                break
+        if example is None:
+            self.next_slide()
+            return
+        colors = token_color_map(ceil["tokens"])
+        rows = VGroup()
+        for i, note in zip(example, ["seen", "seen", "new: reuse the parts"]):
+            rows.add(VGroup(object_mob(ceil, i).scale(0.9), message(final[i], colors, 0.55, 0.42),
+                            T(note, 20, INK2 if note == "seen" else INK)).arrange(RIGHT, buff=0.4))
+        rows.arrange(DOWN, buff=0.35, aligned_edge=LEFT).move_to(RIGHT * 3.6 + DOWN * 0.7)
+        a_msg, b_msg, j_msg = rows[0][1], rows[1][1], rows[2][1]
+        hl = VGroup(*[SurroundingRectangle(m[k], buff=0.04, corner_radius=0.04, color=col,
+                                           stroke_width=3)
+                      for m, k, col in [(a_msg, 0, SERIES[1]), (j_msg, 0, SERIES[1]),
+                                        (b_msg, 1, SERIES[6]), (j_msg, 1, SERIES[6])]])
+        cap = T("In a compositional language, part 1 means shape and part 2 means colour,\n"
+                "so new combinations come for free.", 20, INK2).to_edge(DOWN, buff=0.3)
+        self.play(FadeOut(counts), FadeIn(rows[:2]))
+        self.play(FadeIn(rows[2]))
+        self.play(Create(hl), FadeIn(cap))
+        self.next_slide()
+
+
+class SameReward(Slide):
+    """The key problem: a memorised language and a compositional one earn nearly the same
+    reward, because the reward only ever checks training objects."""
+    LEFT_COND, RIGHT_COND = "split", "ceiling"
+
+    def construct(self):
+        self.add(heading("The catch: the reward can't see generalisation"))
+        sides = []
+        for k, (cond, name) in enumerate([(self.LEFT_COND, "learned by the baseline"),
+                                          (self.RIGHT_COND, "designed to be compositional")]):
+            lang = language(cond)
+            g = LexiconGrid(lang, lang["snapshots"][-1]["messages"]).scale(0.78)
+            g.move_to((LEFT if k == 0 else RIGHT) * 3.55 + UP * 0.15)
+            lab = T(name, 22, weight=BOLD).next_to(g, UP, buff=0.12)
+            fin = lang.get("final") or {}
+            rew = T(f"reward on training objects: {fin.get('acc_standard', float('nan')):.2f}",
+                    20).next_to(g, DOWN, buff=0.2)
+            gen = T(f"accuracy on new objects: {fin.get('test_acc_standard', float('nan')):.2f}",
+                    20, BAD if k == 0 else GOOD, weight=BOLD).next_to(rew, DOWN, buff=0.12)
+            res = load("results.json").get(cond, {})
+            if "test_acc_standard_mean" in res:
+                n = len(res["seeds"])
+                gen.add(T(f"(this seed; mean over {n} seeds {res['test_acc_standard_mean']:.2f})",
+                          15, INK2).next_to(gen, DOWN, buff=0.06))
+            sides.append((g, lab, rew, gen))
+        self.play(*[FadeIn(VGroup(g, lab)) for g, lab, _, _ in sides])
+        self.next_slide()
+        self.play(*[FadeIn(rew) for _, _, rew, _ in sides])
+        self.next_slide()
+        self.play(*[FadeIn(gen) for _, _, _, gen in sides])
+        self.next_slide()
+        cap = T("Both languages score almost the same reward, so the reward can't tell them apart.\n"
+                "Nothing pushes the speaker toward the one that generalises.", 20, INK)
+        cap.to_edge(DOWN, buff=0.2)
+        self.play(FadeIn(cap))
+        self.next_slide()
+
+
+class RewardAttempts(Slide):
+    """Everything we tried, revealed group by group: held-out accuracy (bar = mean over
+    seeds, dots = seeds) and structure (topsim). Groups and notes are below; conditions
+    missing from results.json are skipped."""
+    GROUPS = [
+        ("Starting point", ["split"], SERIES[0],
+         "Reward = 1 if the listener picks the target.\nNear-perfect on training objects,\n"
+         "much worse on new ones."),
+        ("Change the reward signal", ["logprob", "generalize"], SERIES[1],
+         "Log-prob: a graded reward instead of 0/1.\nBlind-spot: also reward being understood\n"
+         "by listeners that never saw some objects.\nThe language changes shape, but new\n"
+         "objects don't improve significantly."),
+        ("Explore more", ["explore"], SERIES[3],
+         "5x entropy bonus, so the speaker keeps\ntrying new words. Twice as many words,\n"
+         "a little less structure, no reliable gain."),
+        ("Change the game", ["hard", "bottleneck", "resets"], SERIES[6],
+         "Harder distractors, fewer sounds, or a\nfresh listener every 1,000 steps.\n"
+         "Hard distractors hurt; the others\ndon't reliably help new objects."),
+        ("Train longer", ["split_long"], INK2,
+         "Same baseline, 10,000 steps: no gain.\nIterated learning's longer training\n"
+         "isn't what helps."),
+        ("Change who learns", ["iterated", "iterated_extended"], SERIES[2],
+         "Iterated learning: hand the language to a\nnew speaker every few hundred steps.\n"
+         "4 hand-overs: more structure only.\n19 hand-overs: best on new objects\n"
+         "(8/10 seeds) and most consistent."),
+        ("Reference", ["ceiling"], GRID,
+         "A hand-designed compositional code,\nlearned by imitation: what the same agents\n"
+         "can reach with the right language."),
+    ]
+    METRIC = "test_acc_standard"
+
+    def construct(self):
+        res = load("results.json")
+        self.add(heading("Trying to make the reward ask for generalisation"))
+        x_bar, scale, row_h = -3.0, 3.9, 0.33
+        x_ts, x_note = 1.75, 2.35
+        top = 2.55
+        groups = [(g, [c for c in conds if c in res], col, note)
+                  for g, conds, col, note in self.GROUPS]
+        groups = [g for g in groups if g[1]]
+        n_rows = sum(1 + len(c) for _, c, _, _ in groups)
+        bottom = top - (n_rows - 1) * row_h
+        hdr = VGroup(T("accuracy on new objects", 16, INK2).move_to([x_bar + 0.5 * scale, top + 0.42, 0]),
+                     T("topsim", 16, INK2).move_to([x_ts, top + 0.42, 0]))
+        frame = VGroup()
+        for v, lab in [(0.25, "chance"), (0.5, "0.5"), (0.75, "0.75"), (1.0, "1.0")]:
+            x = x_bar + v * scale
+            frame.add(DashedLine([x, top + 0.2, 0], [x, bottom - 0.2, 0],
+                                 color=INK2 if v == 0.25 else GRID, stroke_width=1.3),
+                      T(lab, 13, INK2).move_to([x, bottom - 0.42, 0]))
+        frame.add(Line([x_bar, top + 0.2, 0], [x_bar, bottom - 0.2, 0], color=INK2, stroke_width=2))
+        self.play(FadeIn(hdr), FadeIn(frame))
+
+        note_mob = None
+        y = top
+        for g, conds, col, note in groups:
+            items = VGroup(T(g, 15, INK2, weight=BOLD).move_to([-6.9, y, 0], aligned_edge=LEFT))
+            y -= row_h
+            anims = []
+            for cond in conds:
+                r = res[cond]
+                mean = r[f"{self.METRIC}_mean"]
+                lab = T(r["label"], 16).move_to([x_bar - 0.15, y, 0], aligned_edge=RIGHT)
+                bar = Rectangle(width=max(mean * scale, 0.01), height=row_h * 0.62)
+                bar.set_fill(col, 0.9).set_stroke(width=0).move_to([x_bar, y, 0], aligned_edge=LEFT)
+                rng = np.random.default_rng(len(cond))
+                dots = VGroup(*[Circle(radius=0.035).set_fill(INK, 0.8).set_stroke(width=0)
+                                .move_to([x_bar + v * scale, y + rng.uniform(-0.07, 0.07), 0])
+                                for v in r[self.METRIC]])
+                val = T(f"{mean:.2f}", 14, INK).move_to([x_bar + mean * scale + 0.08, y, 0],
+                                                         aligned_edge=LEFT)
+                val.shift(RIGHT * max(0, (max(r[self.METRIC]) - mean) * scale + 0.05))
+                ts = T(f"{r['topsim_symbolic_mean']:.2f}", 15).move_to([x_ts, y, 0])
+                items.add(lab, bar, dots, val, ts)
+                anims.append(GrowFromEdge(bar, LEFT))
+                y -= row_h
+            new_note = T(f"{g}\n{note}", 15, t2w={g: BOLD}).move_to([x_note, top + 0.1, 0],
+                                                                    aligned_edge=UL)
+            self.play(FadeIn(items[0]), *[FadeIn(m) for m in items[1:] if not isinstance(m, Rectangle)],
+                      *anims, (Transform(note_mob, new_note) if note_mob else FadeIn(new_note)),
+                      run_time=0.8)
+            if note_mob is None:
+                note_mob = new_note
+            self.next_slide()
+
+
 class Objective(Slide):
     """Optional: the training objective. MathTex needs a LaTeX install; without one this
     slide falls back to plain text."""
@@ -326,7 +565,7 @@ class IteratedLearning(Slide):
 
     def construct(self):
         h = load("iterated.json")
-        self.add(heading("Iterated learning: a new speaker every 500 steps"))
+        self.add(heading("What helped: change who learns, not the reward"))
         test = set(h["test_ids"])
         shown = set(h["shown"])
         unseen = [i for i in h["train_ids"] if i not in shown]
@@ -459,19 +698,35 @@ class Results(Slide):
             self.next_slide()
 
 
-class Takeaways(Slide):
+class Lessons(Slide):
+    """What the project teaches about reward design. Revealed one point at a time."""
     POINTS = [
-        "Agents invent a working spoken code from scratch (≈90% on trained objects).",
-        "Without pressure, the code is mostly memorised: weak on new objects.",
-        "Iterated learning makes the code more compositional and generalise better.",
-        "Part of that comes from simplifying: some languages drop an attribute.",
-        "A designed compositional code reaches 94%: room left for better pressures.",
+        "The reward measures what we can check (success on training objects),\n"
+        "not what we want (naming new objects).",
+        "Many languages earn full reward. RL finds whichever is easiest to reach,\n"
+        "and that is usually a memorised word list.",
+        "Changing the reward changed the language's shape (log-prob: fewer words;\n"
+        "more exploration: more words), not how well it generalised.",
+        "Rewarding generalisation directly needs a stand-in for unseen data.\n"
+        "The stand-in got optimised: steadier results, no significant gain on new objects.",
+        "What helped was passing the language between generations, not changing\n"
+        "the reward, and not training longer.",
+        "Still {iterated_extended:.2f} vs {ceiling:.2f} for a designed code:\n"
+        "rewarding generalisation is an open problem.",
     ]
 
     def construct(self):
-        self.add(heading("Takeaways"))
-        items = VGroup(*[T(f"•  {p}", 26) for p in self.POINTS]).arrange(DOWN, buff=0.35,
-                                                                        aligned_edge=LEFT)
+        self.add(heading("What we learned about designing rewards"))
+        res = load("results.json")
+        means = {c: r["test_acc_standard_mean"] for c, r in res.items()}
+        items = VGroup()
+        for p in self.POINTS:
+            try:
+                p = p.format(**means)
+            except KeyError:
+                pass
+            items.add(VGroup(T("•", 23), T(p, 23)).arrange(RIGHT, buff=0.2, aligned_edge=UP))
+        items.arrange(DOWN, buff=0.3, aligned_edge=LEFT)
         items.move_to(ORIGIN + DOWN * 0.3)
         for it in items:
             self.play(FadeIn(it, shift=RIGHT * 0.2))
@@ -479,5 +734,5 @@ class Takeaways(Slide):
 
 
 # Talk order (used by the commands in README.md).
-SCENES = ["Title", "TheGame", "LanguageGrows", "IteratedLearning", "HearTheDifference",
-          "Results", "Takeaways"]
+SCENES = ["Title", "TheGame", "WhyRL", "TheGoal", "SameReward", "RewardAttempts",
+          "IteratedLearning", "LanguageGrows", "HearTheDifference", "Lessons"]

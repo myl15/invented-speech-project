@@ -14,7 +14,11 @@ with the arrow keys as with ordinary slides.
 | `IteratedLearning` | one hand-over: taught 60%, guessed the rest, green/red = reproduced or not | `iterated.json` |
 | `HearTheDifference` | the same object in four colours, played in each language | `languages/*.json`, `audio/` |
 | `Results` | held-out accuracy per condition (bar = mean, dots = seeds) | `results.json` |
-| `Takeaways` | bullet points revealed one at a time | — |
+| `WhyRL` | why the speaker needs RL: no gradient through the synthesizer | — |
+| `TheGoal` | naming held-out objects by reusing parts | `languages/ceiling.json` |
+| `SameReward` | baseline vs designed language: same reward, very different generalisation | `languages/*.json`, `results.json` |
+| `RewardAttempts` | everything we tried, group by group | `results.json` |
+| `Lessons` | what the project teaches about reward design | `results.json` |
 
 ## 1. One-time setup
 
@@ -71,10 +75,10 @@ uv run python presentation/add_audio.py TheGame HearTheDifference
 
 # (c) present (reads the rendered slides from ./slides/). On GNOME use the launcher, which
 #     works around a Qt crash: presentation/present.sh  (all scenes, or pass scene names)
-uv run manim-slides present Title TheGame LanguageGrows IteratedLearning HearTheDifference Results Takeaways
+uv run manim-slides present Title TheGame WhyRL TheGoal SameReward RewardAttempts IteratedLearning LanguageGrows HearTheDifference Lessons
 
 # (d) final render before the talk: 1080p (-qh) or 4K (-qk)
-uv run manim-slides render -qh presentation/slides.py Title TheGame LanguageGrows IteratedLearning HearTheDifference Results Takeaways
+uv run manim-slides render -qh presentation/slides.py Title TheGame WhyRL TheGoal SameReward RewardAttempts IteratedLearning LanguageGrows HearTheDifference Lessons
 uv run python presentation/add_audio.py TheGame HearTheDifference
 ```
 
@@ -97,14 +101,14 @@ If PowerShell refuses to run the script (execution policy), use
 Backup formats, in case you can't run Python on the classroom computer:
 
 ```bash
-uv run manim-slides convert --to html Title TheGame LanguageGrows IteratedLearning HearTheDifference Results Takeaways talk.html
-uv run manim-slides convert --to pptx Title TheGame LanguageGrows IteratedLearning HearTheDifference Results Takeaways talk.pptx
+uv run manim-slides convert --to html Title TheGame WhyRL TheGoal SameReward RewardAttempts IteratedLearning LanguageGrows HearTheDifference Lessons talk.html
+uv run manim-slides convert --to pptx Title TheGame WhyRL TheGoal SameReward RewardAttempts IteratedLearning LanguageGrows HearTheDifference Lessons talk.pptx
 ```
 
 ## 3. Customising
 
 - **Text:** `TITLE`, `SUBTITLE`, `AUTHOR` and `FONT` at the top of `slides.py`, and
-  `Takeaways.POINTS`. Update the takeaways once the 10,000-step split control is in.
+  `Lessons.POINTS` and `RewardAttempts.GROUPS` (written against the 10-seed results of 12.01.2026).
 - **Which runs:** `prepare_assets.py --seed N` picks the showcase seed for every condition.
   The ceiling falls back to its first seed. Seed 8 has the clearest contrast (iterated 0.72 vs
   baseline 0.38 held-out); seed 1 is more typical. If you use 8, say it's the clearest

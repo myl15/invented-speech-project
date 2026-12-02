@@ -1,0 +1,12 @@
+# The first iterated-learning setting (see iterated.yaml for the 19-generation one): a new
+# speaker and listener every 1000 steps over 5000 steps, so 4 hand-overs. Kept so the short
+# and long versions can be compared.
+extends: split.yaml
+
+train:
+  generation_every: 1000
+  imitation_fraction: 0.6
+  imitation_steps: 300
+  imitation_batch_size: 64
+  iterated_reset_listener: true
+  out_dir: runs/iterated

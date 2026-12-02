@@ -7,7 +7,7 @@ Set-Location (Join-Path $PSScriptRoot "..")
 if (-not $env:QT_LOGGING_RULES) { $env:QT_LOGGING_RULES = "qt.multimedia*=false" }
 $scenes = $args
 if ($scenes.Count -eq 0) {
-    $scenes = @("Title", "TheGame", "LanguageGrows", "IteratedLearning", "HearTheDifference", "Results", "Takeaways")
+    $scenes = @("Title", "TheGame", "WhyRL", "TheGoal", "SameReward", "RewardAttempts", "IteratedLearning", "LanguageGrows", "HearTheDifference", "Lessons")
 }
 uv run manim-slides present @scenes
 exit $LASTEXITCODE

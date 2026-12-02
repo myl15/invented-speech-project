@@ -79,3 +79,27 @@ We extended iterative learning to 10000 training steps with iteration every 500 
 5. Iterated learning still lags substantially behind the ceiling. With 0.73 compared to 0.94 for held-out objects, there is still significant room for improvement.
 
 ### 11.22.2026
+### 12.01.2026
+Re-ran every condition with 10 seeds, and added three that hadn't been run fully: a **log-prob reward** (the speaker is rewarded with the listener's log-probability of the target instead of 0/1), **more exploration** (5× entropy bonus), and **listener resets** (the listener is re-initialised every 1,000 steps). We also added a **10,000-step baseline** to check whether iterated learning only helped because it trained twice as long.
+
+| condition | train acc | held-out acc | minimal pairs | topsim | distinct msgs |
+|---|---|---|---|---|---|
+| baseline (split) | 0.91 | 0.63 | 0.49 | 0.29 | 21 |
+| baseline, 10k steps | 0.93 | 0.65 | 0.52 | 0.29 | 24 |
+| log-prob reward | 0.79 | 0.62 | 0.46 | 0.31 | 11 |
+| 5× exploration | 0.97 | 0.66 | 0.54 | 0.26 | 36 |
+| listener resets | 0.87 | 0.64 | 0.46 | 0.32 | 14 |
+| blind-spot reward | 0.89 | 0.68 | 0.50 | 0.33 | 15 |
+| hard distractors | 0.92 | 0.55 | 0.44 | 0.23 | 19 |
+| 4-token bottleneck | 0.92 | 0.61 | 0.45 | 0.33 | 18 |
+| 8 candidates | 0.94 | 0.66 | 0.51 | 0.31 | 23 |
+| iterated, 4 generations | 0.90 | 0.65 | 0.49 | 0.38 | 17 |
+| **iterated, 19 generations** | 0.91 | **0.73** | **0.57** | **0.44** | 16 |
+| designed language (ceiling) | 1.00 | 0.95 | 0.90 | 0.93 | 47 |
+
+Means over 10 seeds. Takeaways:
+1. **Training longer doesn't explain the iterated result.** The 10k-step baseline is no better than the 5k one on held-out accuracy (+0.02, 5/10 seeds) or structure (topsim +0.00).
+2. **None of the reward or game changes reliably improved generalization.** No change to the reward (log-prob, blind-spot), exploration, listener resets, bottleneck or number of candidates moved held-out accuracy significantly (all $p > 0.2$, paired Wilcoxon against the baseline). Hard distractors made it worse.
+3. **Changing the reward changed *how* the speaker talked, not whether it generalized.** The log-prob reward gave smaller, more position-structured languages (11 messages, posdis 0.26 vs 0.16) but worse in-training communication (0.79). Extra exploration gave the opposite, with more messages (36) and less structure. The blind-spot reward halved the spread across seeds (sd 0.06 vs 0.11) without a significant gain in the mean.
+4. **Only iterated learning helps, and it needs enough generations.** With 4 generations, structure improves (topsim +0.09, 9/10 seeds, $p = 0.006$) but held-out accuracy doesn't. With 19 generations both improve (+0.10 held-out, 8/10 seeds; topsim +0.15, 9/10, $p = 0.004$).
+5. **Every condition reaches roughly the same reward on training objects, but generalization ranges from 0.55 to 0.95.** The 0/1 reward can't tell a memorized language from a compositional one. That is the main lesson: the signal we can easily reward (communication success) is not the property we want (structure that transfers to new objects).

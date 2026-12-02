@@ -37,9 +37,13 @@ ASSETS = Path(__file__).resolve().parent / "assets"
 EXPORTS = ROOT / "runs/exports"
 ANALYSIS = ROOT / "runs/analysis"
 
-# Conditions shown in the results slide, in order, with their display names.
-CONDITIONS = {"split": "baseline", "generalize": "blind-spot reward",
-              "iterated": "iterated (4 gen.)", "iterated_extended": "iterated (19 gen.)",
+# Conditions in results.json, with their display names (RewardAttempts groups them).
+CONDITIONS = {"split": "baseline (0/1 reward)", "logprob": "log-prob reward",
+              "generalize": "blind-spot reward", "explore": "5x exploration bonus",
+              "hard": "hard distractors", "bottleneck": "only 4 sounds",
+              "resets": "listener resets", "split_long": "baseline, 2x longer",
+              "iterated": "iterated, 4 generations",
+              "iterated_extended": "iterated, 19 generations",
               "ceiling": "designed language"}
 # Runs the slides animate (condition -> seed is set by --seed).
 SHOWCASE = ["split", "iterated_extended", "ceiling"]

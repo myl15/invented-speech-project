@@ -58,6 +58,19 @@ work with these differences:
   such as `"Segoe UI"` or `"Arial"`.
 - ffmpeg comes from `imageio-ffmpeg` on every platform; nothing to install.
 
+## On another machine (no training runs)
+
+Everything the slides read is committed in `presentation/assets/`, so a fresh clone renders
+and presents without `runs/`. Skip step (a) below; it rebuilds the assets from `runs/`.
+
+```bash
+git clone https://github.com/myl15/invented-speech-project.git && cd invented-speech-project
+uv sync --group slides            # Linux also needs the apt headers from section 1
+uv run manim-slides render -qh presentation/slides.py Title TheGame WhyRL TheGoal SameReward RewardAttempts IteratedLearning LanguageGrows HearTheDifference Lessons ThankYou
+uv run python presentation/add_audio.py TheGame HearTheDifference ThankYou
+presentation/present.sh           # Windows: presentation/present.ps1
+```
+
 ## 2. Workflow
 
 Run from the project root.

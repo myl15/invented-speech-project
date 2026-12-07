@@ -66,7 +66,7 @@ and presents without `runs/`. Skip step (a) below; it rebuilds the assets from `
 ```bash
 git clone https://github.com/myl15/invented-speech-project.git && cd invented-speech-project
 uv sync --group slides            # Linux also needs the apt headers from section 1
-uv run manim-slides render -qh presentation/slides.py Title TheGame WhyRL TheGoal SameReward RewardAttempts IteratedLearning LanguageGrows HearTheDifference Lessons ThankYou
+uv run manim-slides render -q h presentation/slides.py Title TheGame WhyRL TheGoal SameReward RewardAttempts IteratedLearning LanguageGrows HearTheDifference Lessons ThankYou
 uv run python presentation/add_audio.py TheGame HearTheDifference ThankYou
 presentation/present.sh           # Windows: presentation/present.ps1
 ```
@@ -90,8 +90,9 @@ uv run python presentation/add_audio.py TheGame HearTheDifference ThankYou
 #     works around a Qt crash: presentation/present.sh  (all scenes, or pass scene names)
 uv run manim-slides present Title TheGame WhyRL TheGoal SameReward RewardAttempts IteratedLearning LanguageGrows HearTheDifference Lessons ThankYou
 
-# (d) final render before the talk: 1080p (-qh) or 4K (-qk)
-uv run manim-slides render -qh presentation/slides.py Title TheGame WhyRL TheGoal SameReward RewardAttempts IteratedLearning LanguageGrows HearTheDifference Lessons ThankYou
+# (d) final render before the talk: 1080p (-q h) or 4K (-q k). Write the space: manim-slides
+#     reads "-qh" as its own -h (help) flag and renders nothing
+uv run manim-slides render -q h presentation/slides.py Title TheGame WhyRL TheGoal SameReward RewardAttempts IteratedLearning LanguageGrows HearTheDifference Lessons ThankYou
 uv run python presentation/add_audio.py TheGame HearTheDifference ThankYou
 ```
 
@@ -166,7 +167,7 @@ To show a finished figure (e.g. from `runs/analysis/`), use
 ## 4. Caveats
 
 - **Draft-rendered and checked.** Every scene renders at `-ql` with Manim 0.21.0 and
-  manim-slides 5.7.0, and its frames were checked for overlaps. Check the `-qh` render once
+  manim-slides 5.7.0, and its frames were checked for overlaps. Check the `-q h` render once
   too.
 - **Pillow shim.** Manim 0.21 calls `Image.fromarray(..., mode="RGBA")` in a way that
   current Pillow rejects, whenever an image (the spectrogram) is on screen. `slides.py`
@@ -185,7 +186,7 @@ To show a finished figure (e.g. from `runs/analysis/`), use
 - **Sound:** manim-slides cuts each scene into silent per-slide clips, even though Manim
   rendered the sound. `add_audio.py` copies the right stretch of the scene's audio back
   into each clip; run it after every render of `TheGame` or `HearTheDifference`, including
-  the final `-qh` render. `manim-slides present` then plays it. The HTML export
+  the final `-q h` render. `manim-slides present` then plays it. The HTML export
   (`convert --to html`) mutes background video, so in that format play the clips from
   `runs/media/clips_*/` or the explorer page instead. The cue sheets (`.txt`) list what
   plays when.

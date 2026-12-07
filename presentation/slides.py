@@ -50,11 +50,25 @@ Image.fromarray = _fromarray_compat
 # Same palette as the figures (src/invented_speech_project/analyze.py).
 class Slide(_Slide):
     """manim-slides ends each clip one frame before the last animation finishes, so a box
-    being drawn shows with a gap. Holding a few frames before every pause fixes that."""
+    being drawn shows with a gap. Holding a few frames before every pause fixes that.
+
+    NOTES: speaker notes (Markdown), one per slide of the scene, in order. They show in the
+    presenter's info window (second screen), the HTML speaker view (S) and PPTX notes.
+    NOTES[0] belongs to the scene's first slide; each next_slide() call then attaches the
+    next entry to the slide it starts."""
     HOLD = 0.15
+    NOTES: list[str] = []
+
+    def setup(self):
+        super().setup()
+        self._notes = iter(self.NOTES)
+        # Nothing has played yet, so this only sets the first slide's notes.
+        super().next_slide(notes=next(self._notes, ""))
 
     def next_slide(self, *args, **kwargs):
-        self.wait(self.HOLD)
+        if self._current_animation > self._start_animation:
+            self.wait(self.HOLD)
+        kwargs.setdefault("notes", next(self._notes, ""))
         super().next_slide(*args, **kwargs)
 
 
@@ -194,6 +208,15 @@ class LexiconGrid(VGroup):
 
 # ---------------------------------------------------------------------------- scenes
 class Title(Slide):
+    NOTES = ["""
+        **Opening (~20 s)**
+        - Human languages are built from reusable parts: "red" means red whatever it's attached to.
+        - Question: if two agents must invent a way to talk **through sound**, with no vocabulary
+          given, does a language with reusable parts emerge?
+        - And does it let them name things they've **never seen**?
+        - The logo above the title is a real 3-sound word our agents invented.
+        """]
+
     def construct(self):
         title = T(TITLE, 64, weight=BOLD)
         sub = T(SUBTITLE, 30, INK2).next_to(title, DOWN, buff=0.35)
@@ -212,6 +235,31 @@ class TheGame(Slide):
     """Speaker sees a target, emits three tokens, the synthesizer turns them into sound, the
     listener hears it and picks among four candidates."""
     TARGET = "medium red square"
+    NOTES = [
+        """
+        **The game: a referential game**
+        - Objects have 3 attributes: 4 shapes × 4 colours × 3 sizes = **48 objects**.
+        - The **speaker** is shown one target object, here a medium red square.
+        """,
+        """
+        - It answers with a message of **3 tokens**, picked one at a time from 9 sounds:
+          5 vowels, s, sh, h, and silence.
+        - 9³ = **729 possible messages**, but nothing says which means what.
+        """,
+        """
+        - A **formant synthesizer** turns the tokens into an actual waveform (listen).
+        - Every time it's spoken: random pitch/formant jitter (8 versions) + background noise
+          at 20 dB SNR. So the listener must recognise *sounds*, not memorise exact files.
+        """,
+        """
+        - The **listener** only hears the audio (as a spectrogram) and sees 4 candidates:
+          the target + 3 distractors. Here the distractors differ by just one attribute.
+        """,
+        """
+        - Right pick → **both agents get reward 1**; wrong → 0.
+        - That's the only feedback. Each training step plays 128 of these games.
+        """,
+    ]
 
     def construct(self):
         lang = language("iterated_extended")
@@ -280,6 +328,42 @@ def labeled_box(text: str, width: float = 2.1) -> VGroup:
 class WhyRL(Slide):
     """The speaker can't be trained by backpropagation from the listener: its tokens are
     discrete choices and the synthesizer is a black box. So it learns from a scalar reward."""
+    NOTES = [
+        """
+        - Same pipeline: speaker → tokens → synthesizer → listener.
+        - The only signal coming back is a single number: did the listener pick the target?
+        """,
+        """
+        **Why the speaker can't just backpropagate**
+        - Backprop needs a smooth chain from the speaker's weights to the loss. It breaks twice:
+        - **Discrete choice:** the speaker *samples* a token. A tiny weight change doesn't
+          change which token comes out, so the derivative is zero or undefined.
+        - **Synthesizer:** the audio is a pre-rendered lookup by message id, made outside
+          PyTorch. Message #42 isn't "a bit more" than #41.
+        - Gradients reach the audio, then stop. So: treat the speaker as an RL agent.
+        """,
+        """
+        **Reading the formula, term by term** (s = object, a = message)
+        - **∇θ J(θ):** how to change the speaker's weights θ to raise expected reward J.
+        - **E over a ~ πθ:** averaged over messages the speaker itself samples
+          (in practice, a batch of 128 games).
+        - **πθ(a | s):** probability the speaker gives message a for object s
+          (product of its 3 token probabilities).
+        - **∇ log πθ(a | s):** the direction in weight space that makes a *more likely*.
+          This we *can* differentiate, even though a itself is discrete.
+        - **r(s, a):** reward, 1 if the listener picked the target, else 0.
+        - **r̄ (baseline):** running average of recent reward. Subtracting it doesn't change
+          the gradient on average, but cuts the noise: wins push a message up, losses now push
+          it **down** (without it, a 0 reward teaches nothing).
+        - **η ∇H — the entropy bonus:** H[πθ(·|s)] = −Σ π log π measures how *spread out*
+          the speaker's choices are: high when it still tries many messages, 0 when it always
+          says the same thing. Adding η·H to the objective **rewards staying uncertain**, so
+          the speaker keeps exploring instead of locking into the first code that works.
+          η = 0.01 keeps it small next to the task reward. Even so, per-token entropy fell to
+          ~0.1 by step 2,000 and the language stopped changing, so later we try 5× more.
+        - **Listener:** sees the correct answer, so it trains with ordinary cross-entropy.
+        """,
+    ]
 
     def construct(self):
         self.add(heading("Why reinforcement learning?"))
@@ -309,12 +393,16 @@ class WhyRL(Slide):
         self.next_slide()
 
         if shutil.which("latex"):
-            eq = MathTex(r"\nabla_\theta J \;=\; \mathbb{E}\big[\,(r-\bar r)\;"
-                         r"\nabla_\theta \log \pi_\theta(m \mid x)\,\big]", color=INK, font_size=44)
+            eq = MathTex(r"\nabla_\theta J(\theta) \;=\; \mathbb{E}_{a\sim\pi_\theta}\!\big[\,"
+                         r"(r(s,a)-\bar r)\,\nabla_\theta \log \pi_\theta(a \mid s)\,\big]"
+                         r"\;+\;\eta\,\nabla_\theta \mathcal{H}\big[\pi_\theta(\cdot \mid s)\big]",
+                         color=INK, font_size=40)
         else:
-            eq = T("grad J = E[ (r - r_avg) * grad log pi(m | x) ]", 30)
+            eq = T("∇J(θ) = E_a~π [ (r(s,a) − r̄) ∇ log π(a | s) ]  +  η ∇H[π(· | s)]", 28)
         eq.next_to(why, DOWN, buff=0.45)
-        plain = T("REINFORCE: make rewarded messages more likely and unrewarded ones less likely.\n"
+        plain = T("s = target object,  a = message,  r̄ = running average reward.\n"
+                  "REINFORCE term: make rewarded messages more likely, unrewarded ones less likely.\n"
+                  "Entropy bonus (η = 0.01): keeps the speaker trying new messages, not locking in early.\n"
                   "The listener sees the right answer, so it trains normally (cross-entropy).",
                   20, INK2).next_to(eq, DOWN, buff=0.3)
         self.play(Write(eq))
@@ -324,6 +412,21 @@ class WhyRL(Slide):
 
 class TheGoal(Slide):
     """Held-out objects, and why naming them needs a language built from parts."""
+    NOTES = [
+        """
+        **The real test: generalization**
+        - 20% of the 48 combinations are **never** used in training (dashed).
+        - Every *attribute value* still appears in training. Only these *combinations* are new.
+        - After training, we ask the speaker to name them and the listener to pick them out.
+        """,
+        """
+        - A compositional language solves this for free: if part 1 means shape and part 2
+          means colour, a new combination is just known parts put together.
+        - A memorised list of words (one arbitrary word per object) has nothing to say
+          about an object it never saw.
+        - Example uses the hand-designed code we use as a reference later.
+        """,
+    ]
 
     def construct(self):
         self.add(heading("The goal: name objects never seen in training"))
@@ -378,7 +481,7 @@ class TheGoal(Slide):
                                            stroke_width=3)
                       for m, k, col in [(a_msg, 0, SERIES[1]), (j_msg, 0, SERIES[1]),
                                         (b_msg, 1, SERIES[6]), (j_msg, 1, SERIES[6])]])
-        cap = T("In a compositional language, part 1 means shape and part 2 means colour,\n"
+        cap = T("In a compositional language, part 1 means shape and part 2 means color,\n"
                 "so new combinations come for free.", 20, INK2).to_edge(DOWN, buff=0.3)
         self.play(FadeOut(counts), FadeIn(rows[:2]))
         self.play(FadeIn(rows[2]))
@@ -390,9 +493,35 @@ class SameReward(Slide):
     """The key problem: a memorised language and a compositional one earn nearly the same
     reward, because the reward only ever checks training objects."""
     LEFT_COND, RIGHT_COND = "split", "ceiling"
+    NOTES = [
+        """
+        **How to read the grid:** rows = shape, columns = colour, the 3 lines in a cell = the
+        3 sizes. Each coloured chip is one sound.
+        - Left: what our baseline agents invented. Right: a hand-designed compositional code
+          (position 1 = shape, 2 = colour, 3 = size) that the same agents learned by imitation.
+        - On the right, chips repeat along rows and columns. On the left, they mostly don't.
+        """,
+        """
+        - Reward on training objects: both close to the top
+          (means over 10 seeds: baseline 0.91, designed 1.00).
+        - From the reward's point of view, they're both good languages.
+        """,
+        """
+        - On new objects they're very different: mean 0.63 vs 0.95.
+        - The baseline also varies a lot between seeds (0.38 to 0.78).
+        """,
+        """
+        **The core RL problem of this project**
+        - The reward only measures what we can check, success on training objects, and many
+          languages max it out.
+        - RL finds whichever is easiest to reach, usually a memorised word list.
+        - So the question became: *can we change the reward or the setup so that the
+          compositional language is the one that wins?*
+        """,
+    ]
 
     def construct(self):
-        self.add(heading("The catch: the reward can't see generalisation"))
+        self.add(heading("The catch: the reward can't see generalization"))
         sides = []
         for k, (cond, name) in enumerate([(self.LEFT_COND, "learned by the baseline"),
                                           (self.RIGHT_COND, "designed to be compositional")]):
@@ -418,7 +547,7 @@ class SameReward(Slide):
         self.play(*[FadeIn(gen) for _, _, _, gen in sides])
         self.next_slide()
         cap = T("Both languages score almost the same reward, so the reward can't tell them apart.\n"
-                "Nothing pushes the speaker toward the one that generalises.", 20, INK)
+                "Nothing pushes the speaker toward the one that generalizes.", 20, INK)
         cap.to_edge(DOWN, buff=0.2)
         self.play(FadeIn(cap))
         self.next_slide()
@@ -454,10 +583,84 @@ class RewardAttempts(Slide):
          "can reach with the right language."),
     ]
     METRIC = "test_acc_standard"
+    # One note per group above, in the same order (assumes every group has results).
+    # Numbers: means over 10 seeds; significance = paired Wilcoxon vs. the baseline seeds.
+    NOTES = [
+        """
+        **How to read this:** bar = mean accuracy on the never-seen objects over 10 seeds,
+        dots = individual seeds, dashed line = chance (0.25, one of 4). Right column =
+        **topsim**: correlation between how different two objects are and how different their
+        words are (1 = perfectly systematic, 0 = arbitrary).
+
+        **Starting point (baseline)**
+        - 0/1 reward, entropy bonus 0.01, 5,000 steps, 20% of objects held out.
+        - Training objects: 0.91. New objects: **0.63**, and seeds range 0.38 to 0.78.
+        - Topsim 0.29. Only ~21 distinct words for 48 objects, so many words are reused.
+        """,
+        """
+        **Change the reward signal**
+        - **Log-prob reward:** instead of 1/0, reward = log-probability the listener puts on
+          the target. Graded credit even when it's wrong, so a lower-variance gradient.
+          Result: a smaller (11 words), more position-structured language (posdis 0.26 vs
+          0.16), but *worse* communication on training objects (0.79) and 0.62 on new ones.
+        - **Blind-spot reward:** 2 extra listeners that each never see a random 20% of the
+          training objects. The speaker gets half-weight reward when they still pick out a
+          blind-spot object, a stand-in for "new object" that never touches the real test set.
+          Blind spots redrawn every 1,000 steps.
+          Result: 0.68, and seeds much more consistent (sd 0.06 vs 0.11), but the gain in the
+          mean isn't significant (p > 0.2).
+        """,
+        """
+        **Explore more**
+        - Entropy bonus η: 0.01 → **0.05** (5×), to stop the early lock-in.
+        - Entropy stays up and the speaker uses **36 words** (vs 21). Training accuracy rises
+          to 0.97.
+        - But structure drops a bit (topsim 0.26) and new objects: 0.66, not significant.
+        - So early lock-in wasn't what limited generalization.
+        """,
+        """
+        **Change the game**
+        - **Hard distractors:** objects that differ from the target in exactly one attribute
+          are 10× likelier as distractors (~2/3 of them), so every attribute must be encoded.
+          Result: **worse**, 0.55. Harder game, but still memorisable.
+        - **Only 4 sounds (bottleneck):** i, u, s, h → 64 possible messages for 48 objects,
+          so an arbitrary list barely fits while "one position per attribute" fits exactly.
+          More structure (posdis 0.28) but 0.61 on new objects.
+        - **Listener resets:** a brand-new listener every 1,000 steps, so the language must be
+          easy to *learn* ("ease of teaching", Li & Bowling 2019). 0.64, no reliable gain.
+        - (Also tried 8 candidates instead of 4: 0.66, not shown.)
+        """,
+        """
+        **Train longer (a control)**
+        - Same baseline for 10,000 steps instead of 5,000: 0.65 (+0.02, only 5/10 seeds
+          better), topsim unchanged (0.29).
+        - Needed because iterated learning trains for 10,000 steps. This rules out "it just
+          trained longer".
+        """,
+        """
+        **Change who learns: iterated learning**
+        - Every N steps the speaker (and listener) is replaced by a fresh one. The new speaker
+          first imitates the old one on a random **60%** of training objects (300 supervised
+          steps), then must guess the other 40% and keeps playing the game.
+        - **4 generations** (every 1,000 of 5,000 steps): more structure (topsim 0.38, +0.09,
+          9/10 seeds, p = 0.006), but new objects don't improve (0.65).
+        - **19 generations** (every 500 of 10,000 steps): best on new objects, **0.73**
+          (+0.10, 8/10 seeds), topsim **0.44** (+0.15, 9/10, p = 0.004), most consistent
+          (sd 0.06), no failed seeds.
+        """,
+        """
+        **Reference: the ceiling**
+        - Not an emergent language: the speaker only imitates a hand-designed compositional
+          code (position 1 = shape, 2 = colour, 3 = size; sounds i, u, s, h).
+        - Same agents, same listener training: **0.95** on new objects, topsim 0.93.
+        - So the agents *can* generalize when the language is right. The gap from 0.73 to
+          0.95 is how far emergence still falls short.
+        """,
+    ]
 
     def construct(self):
         res = load("results.json")
-        self.add(heading("Trying to make the reward ask for generalisation"))
+        self.add(heading("Trying to make the reward ask for generalization"))
         x_bar, scale, row_h = -3.0, 3.9, 0.33
         x_ts, x_note = 1.75, 2.35
         top = 2.55
@@ -518,7 +721,7 @@ class Objective(Slide):
         self.add(heading("Training"))
         if shutil.which("latex"):
             eq = MathTex(r"\mathcal{L}_{\text{speaker}} = -\frac{1}{B}\sum_b (r_b-\bar r)"
-                         r"\sum_t \log \pi_\theta(m_{b,t}\mid x_b, m_{b,<t})"
+                         r"\sum_t \log \pi_\theta(a_{b,t}\mid s_b, a_{b,<t})"
                          r"\;-\;\eta\,\mathcal{H}[\pi_\theta]", color=INK, font_size=40)
         else:
             eq = T("speaker: REINFORCE on the listener's success (+ entropy bonus)\n"
@@ -536,6 +739,26 @@ class LanguageGrows(Slide):
     LEFT_COND, RIGHT_COND = "split_long", "iterated_extended"
     KEYFRAMES = [0, 100, 250, 500, 1000, 2000, 3000, 5000, 7500, 10000]
     SECONDS_PER_KEYFRAME = 0.9
+    NOTES = [
+        """
+        - Same grid as before (rows = shape, columns = colour, lines = size), now over time.
+        - Left: baseline trained for 10,000 steps. Right: iterated learning, same length.
+        - Step 0: random messages on both sides.
+        """,
+        """
+        - Watch the right side: each time a new generation takes over, the language is squeezed
+          through imitation from 60% of the objects. Parts that can't be guessed from the rest
+          disappear.
+        - Left side changes less and less once the speaker's entropy collapses
+          (around step 2,000).
+        """,
+        """
+        - Look for the same chip in the same position along a row or column: that's a reusable
+          word part (e.g. one sound = "square").
+        - Caveat: iterated languages are also *smaller*. In some seeds shape is dropped
+          entirely, so part of the gain is from simplifying, not only better structure.
+        """,
+    ]
 
     def construct(self):
         self.add(heading("A language develops"))
@@ -572,6 +795,31 @@ class LanguageGrows(Slide):
 
 class IteratedLearning(Slide):
     """One hand-over between generations, from real messages (assets/iterated.json)."""
+    NOTES = [
+        """
+        **Iterated learning (Kirby; Ren et al. 2020)**
+        - Real data from one hand-over. Left: the old speaker's language. Faded = held-out
+          objects, never used.
+        - Right: a brand-new speaker that knows nothing yet.
+        """,
+        """
+        - Step 1, imitation: it's taught the old speaker's words for a random 60% of the
+          training objects. Plain supervised learning, 300 steps.
+        """,
+        """
+        - Step 2: it has to produce words for the remaining 40% on its own.
+        - Green = it came up with the same word the old speaker used; red = different.
+        - It can only get these right if the language has a pattern it can pick up from the
+          60% it saw.
+        """,
+        """
+        - Then the new pair plays the game (the RL reward again) until the next hand-over.
+        - The pressure isn't in the reward: it's in **transmission**. Only what can be learned
+          from part of the data survives each generation, and that is exactly what a
+          compositional language is.
+        - Untaught words reproduced rose over generations in 8/10 seeds.
+        """,
+    ]
 
     def construct(self):
         h = load("iterated.json")
@@ -627,6 +875,27 @@ class HearTheDifference(Slide):
     VARY = "color"
     CONDS = [("split", "baseline"), ("iterated_extended", "iterated learning"),
              ("ceiling", "designed language")]
+    # The words quoted in these notes are seed 8's (prepare_assets.py --seed 8).
+    NOTES = [
+        """
+        **Listen** (audio slowed 1.6× so people can hear it).
+        - Medium square in red, green, blue, yellow: only the colour changes.
+        - **The red one was never seen in training** (held out in all three runs). The other
+          three were trained on.
+        - **Baseline:** a-a-u, a-a-a, a-a-_, a-a-u. The new red square gets the *same word as
+          yellow*, so the listener can't tell them apart. No colour part to reuse.
+        """,
+        """
+        - **Iterated learning:** a-_-h, a-h-h, a-a-h, a-_-_. All four distinct, and the new red
+          square gets a fresh word in the same pattern as green and blue (a-?-h, colour in the
+          middle).
+        """,
+        """
+        - **Designed language:** u-i-i, u-u-u, u-s-u, u-h-u. Middle sound = colour (i/u/s/h).
+        - Even here the speaker slips on the never-seen red square (last sound i instead of u),
+          but its colour part is right.
+        """,
+    ]
 
     def construct(self):
         self.add(heading("Listen: change only the colour"))
@@ -673,7 +942,7 @@ class Results(Slide):
 
     def construct(self):
         res = load("results.json")
-        self.add(heading("Does it generalise?"))
+        self.add(heading("Does it generalize?"))
         conds = list(res)
         x0, width, height, gap = -5.2, 1.3, 4.2, 0.75
         base_y = -2.6
@@ -716,13 +985,48 @@ class Lessons(Slide):
         "Many languages earn full reward. RL finds whichever is easiest to reach,\n"
         "and that is usually a memorised word list.",
         "Changing the reward changed the language's shape (log-prob: fewer words;\n"
-        "more exploration: more words), not how well it generalised.",
-        "Rewarding generalisation directly needs a stand-in for unseen data.\n"
+        "more exploration: more words), not how well it generalized.",
+        "Rewarding generalization directly needs a stand-in for unseen data.\n"
         "The stand-in got optimised: steadier results, no significant gain on new objects.",
         "What helped was passing the language between generations, not changing\n"
         "the reward, and not training longer.",
-        "Still {iterated_extended:.2f} vs {ceiling:.2f} for a designed code:\n"
-        "rewarding generalisation is an open problem.",
+        "Still {iterated_extended:.2f} vs {ceiling:.2f} for a designed code,\n"
+        "rewarding generalization is an open problem.",
+    ]
+
+    NOTES = [
+        """
+        **Lessons: reward design**
+        - Classic RL issue, here very concrete: the reward is a *proxy*. We can check
+          "did the listener pick the target on objects we train on", not "will this language
+          work on objects nobody has seen".
+        """,
+        """
+        - Many policies earn full reward. Among them, RL converges to whatever is easiest to
+          reach from a random start, and a memorised list is easier than a system.
+        - Every condition reached about the same training reward (~0.8 to 1.0), but held-out
+          accuracy ranged 0.55 to 0.95.
+        """,
+        """
+        - Reward changes acted on the *form* of the language: log-prob → 11 words, more
+          structured; 5× exploration → 36 words, less structured.
+        - Neither moved generalization significantly.
+        """,
+        """
+        - To reward generalization you need unseen data to measure it on, so we built a
+          stand-in (blind-spot listeners).
+        - The speaker optimised the stand-in: results got steadier (sd halved) but the mean
+          gain wasn't significant. Proxy of a proxy.
+        """,
+        """
+        - What worked changed the **learning setup**, not the reward: languages must survive
+          being re-learned from partial data.
+        - The 10,000-step control rules out "just more training".
+        """,
+        """
+        - 0.73 vs 0.95: the same agents could do much better with the right language.
+        - Open question: a reward, or a training pressure, that selects for structure directly.
+        """,
     ]
 
     def construct(self):
@@ -749,6 +1053,20 @@ class ThankYou(Slide):
     in time with the sound, then token-chip confetti."""
     # where each sound sits in the utterance, in seconds (prepare_assets.thank_you x 1.15)
     SOUNDS = [("th", 0.10), ("a", 0.30), ("ng", 0.48), ("k", 0.62), ("y", 0.74), ("u", 1.10)]
+    NOTES = ["""
+        **Plays through on its own.**
+        - That "thank you" was said by our formant synthesizer, using four sounds the agents
+          never had: th, ng, k, y.
+
+        **Likely questions**
+        - *Why not Gumbel-softmax?* It fixes the discrete choice, but a "70% i + 30% u" token
+          has no sound in our synthesizer. You'd need a differentiable synthesizer, and then
+          the speaker isn't choosing discrete sounds anymore.
+        - *Why 3 tokens?* 729 messages for 48 objects: room for both a word list and a
+          one-slot-per-attribute code, so the agents' choice between them is the experiment.
+        - *Is the iterated gain real?* 10 seeds, +0.10 held-out (8/10 seeds); topsim +0.15,
+          p = 0.004; the 10k-step baseline control rules out training length.
+        """]
 
     def construct(self):
         colors = token_color_map(language("iterated_extended")["tokens"])
@@ -765,8 +1083,9 @@ class ThankYou(Slide):
         head = Line(spec.get_corner(UL), spec.get_corner(DL), color=SERIES[1], stroke_width=4)
         self.play(Create(speaker), Create(listener), Create(a1), Create(a2))
         self.add(spec, cover, head)
-        self.next_slide()
+        self.wait(0.4)
 
+        # One slide: everything below plays without a click.
         # the sound, with the spectrogram drawn under a moving playhead
         self.add_sound(str(wav))
         self.play(cover.animate.stretch_to_fit_width(0.01).align_to(spec, RIGHT),
@@ -780,7 +1099,7 @@ class ThankYou(Slide):
         self.play(FadeOut(head), LaggedStart(*[FadeIn(l, shift=UP * 0.1) for l in labels],
                                              lag_ratio=0.12),
                   listener[0].animate.set_stroke(GOOD, 3), run_time=0.9)
-        self.next_slide()
+        self.wait(0.6)
 
         # thank you + confetti
         title = T("Thank you!", 64, weight=BOLD).move_to(DOWN * 1.35)
@@ -803,10 +1122,9 @@ class ThankYou(Slide):
         fall = [c.animate.shift(DOWN * rng.uniform(2.5, 4.5)).rotate(rng.uniform(-PI, PI))
                 .set_opacity(0) for c in confetti]
         q = T("Questions?", 32, INK2).next_to(title, DOWN, buff=0.4)
-        foot = T("Said by our formant synthesizer, using four sounds the agents never had: "
-                 "th, ng, k, y.", 15, INK2).to_edge(DOWN, buff=0.25)
-        self.play(LaggedStart(*fall, lag_ratio=0.015), FadeIn(q, shift=UP * 0.2), FadeIn(foot),
-                  run_time=1.6)
+        # foot = T("Said by our formant synthesizer, using four sounds the agents never had: "
+        #          "th, ng, k, y.", 15, INK2).to_edge(DOWN, buff=0.25)
+        self.play(LaggedStart(*fall, lag_ratio=0.015), FadeIn(q, shift=UP * 0.2), run_time=1.6)
         self.remove(confetti)
         self.next_slide()
 

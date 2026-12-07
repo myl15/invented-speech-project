@@ -8,21 +8,21 @@ We propose an experiment which investigates emergent communication between agent
 
 ## Training objectives
 
-**Notation.** In each game the speaker $\pi_\theta$ sees a target object $x$ and emits a message $m = (m_1, \dots, m_L)$ of $L$ tokens, one at a time. The listener $\phi$ hears the synthesized audio of $m$, sees $K$ candidate objects $C$ (the target plus $K-1$ distractors), and assigns them probabilities $p_\phi(c \mid m, C)$; $c^\ast$ is the target. Each training step plays a batch of $B$ games.
+**Notation.** In each game the speaker $\pi_\theta$ sees a target object (the state) $s$ and emits a message (the action) $a = (a_1, \dots, a_L)$ of $L$ tokens, one at a time. The listener $\phi$ hears the synthesized audio of $a$, sees $K$ candidate objects $C$ (the target plus $K-1$ distractors), and assigns them probabilities $p_\phi(c \mid a, C)$; $c^\ast$ is the target. Each training step plays a batch of $B$ games.
 
 **Reward.** Either correctness of the listener's choice (`reward: accuracy`, the default) or the log-probability it gives the target (`reward: logprob`):
 
 $$
-r = \mathbb{1}\left[\arg\max_{c \in C} p_\phi(c \mid m, C) = c^\ast\right]
+r = \mathbb{1}\left[\arg\max_{c \in C} p_\phi(c \mid a, C) = c^\ast\right]
 \qquad\text{or}\qquad
-r = \log p_\phi(c^\ast \mid m, C).
+r = \log p_\phi(c^\ast \mid a, C).
 $$
 
 **Base speaker loss** (REINFORCE with a running-mean baseline $\bar r$ and an entropy bonus):
 
 $$
-\mathcal{L}_{\text{speaker}}(\theta) = -\frac{1}{B}\sum_{b=1}^{B} \left(r_b - \bar r\right) \sum_{t=1}^{L} \log \pi_\theta\!\left(m_{b,t} \mid x_b, m_{b,<t}\right)
-\;-\; \eta\,\frac{1}{BL}\sum_{b=1}^{B}\sum_{t=1}^{L} \mathcal{H}\!\left[\pi_\theta(\cdot \mid x_b, m_{b,<t})\right]
+\mathcal{L}_{\text{speaker}}(\theta) = -\frac{1}{B}\sum_{b=1}^{B} \left(r_b - \bar r\right) \sum_{t=1}^{L} \log \pi_\theta\!\left(a_{b,t} \mid s_b, a_{b,<t}\right)
+\;-\; \eta\,\frac{1}{BL}\sum_{b=1}^{B}\sum_{t=1}^{L} \mathcal{H}\!\left[\pi_\theta(\cdot \mid s_b, a_{b,<t})\right]
 $$
 
 After each step the baseline is updated as $\bar r \leftarrow \beta\,\bar r + (1-\beta)\,\frac{1}{B}\sum_b r_b$, starting from $\bar r = 0$ for the accuracy reward and $\bar r = \log(1/K)$ for the log-probability reward. Defaults: $\eta = 0.01$ (`entropy_coef`), $\beta = 0.99$ (`baseline_decay`), $B = 128$, $K = 4$, $L = 3$.
@@ -30,18 +30,18 @@ After each step the baseline is updated as $\bar r \leftarrow \beta\,\bar r + (1
 **Listener loss** (cross-entropy on the target, on the same games):
 
 $$
-\mathcal{L}_{\text{listener}}(\phi) = -\frac{1}{B}\sum_{b=1}^{B} \log p_\phi\!\left(c^\ast_b \mid m_b, C_b\right)
+\mathcal{L}_{\text{listener}}(\phi) = -\frac{1}{B}\sum_{b=1}^{B} \log p_\phi\!\left(c^\ast_b \mid a_b, C_b\right)
 $$
 
 **Generalization reward (blind-spot listeners).** There are $J$ extra listeners $\psi_1, \dots, \psi_J$. Listener $\psi_j$ has a *blind spot* $U_j$: a random 20% of the training objects $X_{\text{train}}$, chosen so that every attribute value still appears in its seen set $S_j = X_{\text{train}} \setminus U_j$. The real held-out objects are never used. Each step, every $\psi_j$ plays two batches of $B'$ games:
 
 - *familiar games* (targets and distractors from $S_j$), which train $\psi_j$:
 $$
-\mathcal{L}_{\text{blind}}(\psi) = -\frac{1}{J}\sum_{j=1}^{J}\frac{1}{B'}\sum_{b=1}^{B'} \log p_{\psi_j}\!\left(c^\ast_b \mid m_b, C_b\right);
+\mathcal{L}_{\text{blind}}(\psi) = -\frac{1}{J}\sum_{j=1}^{J}\frac{1}{B'}\sum_{b=1}^{B'} \log p_{\psi_j}\!\left(c^\ast_b \mid a_b, C_b\right);
 $$
 - *novel games* (target from $U_j$, distractors from $X_{\text{train}}$), which do **not** train $\psi_j$. The speaker is rewarded with $\psi_j$'s success, $r^{(j)}_b$, computed as above:
 $$
-\mathcal{L}_{\text{gen}}(\theta) = -\frac{\lambda}{J}\sum_{j=1}^{J}\frac{1}{B'}\sum_{b=1}^{B'} \left(r^{(j)}_b - \bar r_{\text{gen}}\right) \sum_{t=1}^{L} \log \pi_\theta\!\left(m^{(j)}_{b,t} \mid x^{(j)}_b, m^{(j)}_{b,<t}\right)
+\mathcal{L}_{\text{gen}}(\theta) = -\frac{\lambda}{J}\sum_{j=1}^{J}\frac{1}{B'}\sum_{b=1}^{B'} \left(r^{(j)}_b - \bar r_{\text{gen}}\right) \sum_{t=1}^{L} \log \pi_\theta\!\left(a^{(j)}_{b,t} \mid s^{(j)}_b, a^{(j)}_{b,<t}\right)
 $$
 
 $\bar r_{\text{gen}}$ is a separate running-mean baseline over all novel-game rewards, with the same update rule. Every $R$ steps the blind-spot listeners are re-initialized and their blind spots redrawn. The speaker minimizes

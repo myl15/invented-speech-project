@@ -4,3 +4,4 @@ __pycache__/
 # Manim / manim-slides render output (regenerate with presentation/README.md)
 media/
 slides/
+presentation/export/

@@ -119,6 +119,18 @@ uv run manim-slides convert --to html Title TheGame WhyRL TheGoal SameReward Rew
 uv run manim-slides convert --to pptx Title TheGame WhyRL TheGoal SameReward RewardAttempts IteratedLearning LanguageGrows HearTheDifference Lessons ThankYou talk.pptx
 ```
 
+Files to hand in (e.g. on Canvas). Render and run `add_audio.py` first; output goes to
+`presentation/export/` (gitignored):
+
+```bash
+# PDF: one page per slide (its last frame), no animation or sound
+uv run manim-slides convert --to pdf Title TheGame WhyRL TheGoal SameReward RewardAttempts IteratedLearning LanguageGrows HearTheDifference Lessons ThankYou presentation/export/invented-speech.pdf
+# PowerPoint: animated slides, with the speaker notes in the notes pane
+uv run manim-slides convert --to pptx Title TheGame WhyRL TheGoal SameReward RewardAttempts IteratedLearning LanguageGrows HearTheDifference Lessons ThankYou presentation/export/invented-speech.pptx
+# MP4: every slide in order with its sound, each slide's last frame held 3 s (--hold)
+uv run python presentation/export_video.py
+```
+
 ## 3. Customising
 
 - **Text:** `TITLE`, `SUBTITLE`, `AUTHOR` and `FONT` at the top of `slides.py`, and
